@@ -1,6 +1,6 @@
 // ==============================================================================
 // APNI ESTATE INTERIORS - PROJECT MILESTONES & SCHEDULE SECTION
-// Visual Calendar Schedule, Stage Progression, Task Checklists (No DPR)
+// Interactive Calendar Grid, Stage Progression, Task Checklists (Minimal Cognitive Load)
 // ==============================================================================
 
 import React, { useState } from 'react';
@@ -9,7 +9,7 @@ import {
   CheckCircle2,
   Clock,
   AlertTriangle,
-  Calendar,
+  Calendar as CalendarIcon,
   Layers,
   Edit2,
   Trash2,
@@ -24,15 +24,16 @@ import { formatDate } from '../../utils/formatters';
 import { EmptyState } from '../common/EmptyState';
 import { ProgressBar } from '../common/ProgressBar';
 import { GanttChart } from './GanttChart';
+import { ProjectMilestoneCalendar } from './ProjectMilestoneCalendar';
 
 interface ProjectMilestonesSectionProps {
   project: Project;
   milestones: Milestone[];
-  dailyUpdates?: any[]; // Kept optional for backward compatibility if passed
+  dailyUpdates?: any[];
   tasks: Task[];
-  activeSubTab: 'timeline' | 'tasks';
-  onSubTabChange: (tab: 'timeline' | 'tasks') => void;
-  onOpenAddMilestone: () => void;
+  activeSubTab: 'calendar' | 'timeline' | 'tasks';
+  onSubTabChange: (tab: 'calendar' | 'timeline' | 'tasks') => void;
+  onOpenAddMilestone: (targetDate?: string) => void;
   onEditMilestone: (milestone: Milestone) => void;
   onDeleteMilestone: (milestoneId: string) => void;
   onUpdateMilestone: (id: string, updates: Partial<Milestone>) => Promise<any>;
@@ -41,14 +42,6 @@ interface ProjectMilestonesSectionProps {
   onDeleteTask: (taskId: string) => void;
   onToggleTaskComplete: (task: Task) => void;
 }
-
-const MILESTONE_STATUS_OPTIONS: Array<{ key: MilestoneStatus; label: string; color: string }> = [
-  { key: 'not_started', label: 'Not Started', color: 'bg-slate-100 text-slate-700' },
-  { key: 'in_progress', label: 'In Progress', color: 'bg-blue-100 text-blue-800' },
-  { key: 'on_hold', label: 'On Hold', color: 'bg-amber-100 text-amber-800' },
-  { key: 'delayed', label: 'Delayed', color: 'bg-rose-100 text-rose-800' },
-  { key: 'completed', label: 'Completed', color: 'bg-emerald-100 text-emerald-800' }
-];
 
 export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> = ({
   project,
@@ -125,134 +118,103 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
   };
 
   return (
-    <div className="space-y-6">
-      {/* ── 1. SCHEDULE & MILESTONES PROGRESS OVERVIEW ── */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-              Stages Done
-            </span>
-            <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-xs">
-              <Flag className="w-3.5 h-3.5" />
-            </span>
+    <div className="space-y-5">
+      {/* ── 1. MINIMAL EXECUTIVE HEADER & METRICS (LOW COGNITIVE LOAD) ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-white p-3.5 sm:p-4 rounded-2xl border border-slate-200 shadow-xs">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold">
+            <Flag className="w-5 h-5" />
           </div>
-          <div className="text-xl font-extrabold font-display text-slate-900 mt-2 tabular-nums">
-            {completedCount} <span className="text-xs font-semibold text-slate-400">of {totalMilestones}</span>
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">Project Schedule &amp; Stages</h3>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-blue-100 text-blue-800">
+                {averageProgress}% Execution
+              </span>
+            </div>
+            <div className="flex items-center gap-3 text-xs text-slate-500 font-medium mt-0.5">
+              <span>{completedCount} of {totalMilestones} Completed</span>
+              <span>•</span>
+              <span className="text-blue-600 font-semibold">{inProgressCount} Active</span>
+              {delayedCount > 0 && (
+                <>
+                  <span>•</span>
+                  <span className="text-rose-600 font-semibold">{delayedCount} Delayed</span>
+                </>
+              )}
+            </div>
           </div>
-          <span className="text-[11px] text-slate-400 block mt-1">{averageProgress}% overall execution</span>
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700">
-              Active Stage
-            </span>
-            <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center">
-              <Clock className="w-3.5 h-3.5" />
-            </span>
-          </div>
-          <div className="text-xl font-extrabold font-display text-blue-600 mt-2 tabular-nums">
-            {inProgressCount} <span className="text-xs font-semibold text-slate-400">in progress</span>
-          </div>
-          <span className="text-[11px] text-slate-400 block mt-1">Currently on site</span>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">
-              Completed
-            </span>
-            <span className="w-6 h-6 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-            </span>
-          </div>
-          <div className="text-xl font-extrabold font-display text-emerald-600 mt-2 tabular-nums">
-            {completedCount} <span className="text-xs font-semibold text-slate-400">stages</span>
-          </div>
-          <span className="text-[11px] text-slate-400 block mt-1">Inspected &amp; passed</span>
-        </div>
-
-        <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-rose-700">
-              Schedule Delay
-            </span>
-            <span className="w-6 h-6 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center">
-              <AlertTriangle className="w-3.5 h-3.5" />
-            </span>
-          </div>
-          <div className="text-xl font-extrabold font-display text-rose-600 mt-2 tabular-nums">
-            {delayedCount} <span className="text-xs font-semibold text-slate-400">delayed</span>
-          </div>
-          <span className="text-[11px] text-slate-400 block mt-1">Past target date</span>
-        </div>
-      </div>
-
-      {/* ── 2. SUB-VIEW SEGMENTED SWITCHER ── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div className="flex items-center gap-1.5 bg-slate-100/80 p-1 rounded-xl">
-          <button
-            type="button"
-            onClick={() => onSubTabChange('timeline')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === 'timeline'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Calendar className="w-3.5 h-3.5 text-brand-600" />
-            <span>Schedule &amp; Stages</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
-              {milestones.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onSubTabChange('tasks')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-              activeSubTab === 'tasks'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <CheckSquare className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Milestone Tasks &amp; Checklist</span>
-            <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
-              {tasks.length}
-            </span>
-          </button>
-        </div>
-
+        {/* View Switcher & Action */}
         <div className="flex items-center gap-2">
-          {activeSubTab === 'timeline' && (
+          <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl">
             <button
               type="button"
-              onClick={onOpenAddMilestone}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+              onClick={() => onSubTabChange('calendar')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'calendar'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              <Flag className="w-4 h-4 text-brand-400" />
-              <span>Add Milestone</span>
+              <CalendarIcon className="w-3.5 h-3.5 text-brand-600" />
+              <span>Calendar</span>
             </button>
-          )}
 
-          {activeSubTab === 'tasks' && (
             <button
               type="button"
-              onClick={onOpenAddTask}
-              className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+              onClick={() => onSubTabChange('timeline')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'timeline'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              <CheckSquare className="w-4 h-4 text-emerald-400" />
-              <span>Add Task</span>
+              <Layers className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Stage List</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={() => onSubTabChange('tasks')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                activeSubTab === 'tasks'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CheckSquare className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Tasks ({tasks.length})</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onOpenAddMilestone()}
+            className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+          >
+            <Flag className="w-4 h-4 text-brand-400" />
+            <span>Add Milestone</span>
+          </button>
         </div>
       </div>
 
-      {/* ── 3. SUB-VIEW: SCHEDULE & TIMELINE VIEW ── */}
+      {/* ── 2. SUB-VIEW: INTERACTIVE MONTHLY CALENDAR (DEFAULT) ── */}
+      {activeSubTab === 'calendar' && (
+        <ProjectMilestoneCalendar
+          milestones={milestones}
+          tasks={tasks}
+          onOpenAddMilestone={(dateStr) => onOpenAddMilestone(dateStr)}
+          onEditMilestone={onEditMilestone}
+          onDeleteMilestone={onDeleteMilestone}
+          onUpdateMilestone={onUpdateMilestone}
+        />
+      )}
+
+      {/* ── 3. SUB-VIEW: STAGES LIST & GANTT ── */}
       {activeSubTab === 'timeline' && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           <GanttChart
             projectId={project.id}
             projectName={project.name}
@@ -266,90 +228,63 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
             <EmptyState
               icon={Flag}
               title="No execution milestones configured"
-              description="Define key stages (e.g. Civil Masonry, Electrical Piping, Woodwork Framing, Painting, Final Handover) to track progress easily."
+              description="Define key stages (e.g. Civil Masonry, Electrical, Woodwork, Painting, Handover) to track schedule."
               actionLabel="Add Milestone"
-              onAction={onOpenAddMilestone}
+              onAction={() => onOpenAddMilestone()}
             />
           ) : (
-            <div className="space-y-3.5">
+            <div className="space-y-3">
               {milestones.map((ms, index) => {
                 const isComplete =
                   ms.status === 'completed' || ms.status === 'Completed' || ms.progress === 100;
                 const isDelayed = ms.status === 'delayed' || ms.status === 'Delayed';
-                const isOnHold = ms.status === 'on_hold' || ms.status === 'On Hold';
                 const isInProgress = ms.status === 'in_progress' || ms.status === 'In Progress';
-
-                const statusColor = isComplete
-                  ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                  : isDelayed
-                  ? 'bg-rose-100 text-rose-800 border-rose-200'
-                  : isOnHold
-                  ? 'bg-amber-100 text-amber-800 border-amber-200'
-                  : isInProgress
-                  ? 'bg-blue-100 text-blue-800 border-blue-200'
-                  : 'bg-slate-100 text-slate-700 border-slate-200';
-
-                const statusLabel = isComplete
-                  ? 'Completed'
-                  : isDelayed
-                  ? 'Delayed'
-                  : isOnHold
-                  ? 'On Hold'
-                  : isInProgress
-                  ? 'In Progress'
-                  : 'Not Started';
 
                 const milestoneTasks = tasks.filter(
                   t => (t as any).milestone_id === ms.id || (t as any).milestoneId === ms.id
                 );
-                const completedTasks = milestoneTasks.filter(t => t.status === 'Completed').length;
                 const isExpanded = expandedMilestoneId === ms.id;
 
                 return (
                   <div
                     key={ms.id}
-                    className={`p-4 rounded-2xl border transition-all ${
+                    className={`p-3.5 sm:p-4 rounded-2xl border transition-all ${
                       isComplete
-                        ? 'bg-emerald-50/30 border-emerald-200/70'
+                        ? 'bg-emerald-50/20 border-emerald-200/60'
                         : isDelayed
-                        ? 'bg-rose-50/30 border-rose-200/70'
-                        : 'bg-white border-slate-200/90 hover:shadow-xs'
+                        ? 'bg-rose-50/20 border-rose-200/60'
+                        : 'bg-white border-slate-200 hover:shadow-xs'
                     }`}
                   >
-                    {/* Header Row */}
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
-                      <div className="flex items-start gap-3">
-                        <span className="w-7 h-7 rounded-xl bg-slate-900 text-white font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-7 h-7 rounded-xl bg-slate-900 text-white font-extrabold text-xs flex items-center justify-center shrink-0">
                           {index + 1}
                         </span>
                         <div>
                           <div className="flex items-center gap-2">
-                            <h4 className="font-extrabold text-sm text-slate-900">{ms.title}</h4>
+                            <h4 className="font-bold text-sm text-slate-900">{ms.title}</h4>
                             <span
-                              className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-full border ${statusColor}`}
+                              className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
+                                isComplete
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : isDelayed
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : isInProgress
+                                  ? 'bg-blue-100 text-blue-800'
+                                  : 'bg-slate-100 text-slate-700'
+                              }`}
                             >
-                              {statusLabel}
+                              {ms.status.replace('_', ' ')}
                             </span>
                           </div>
-                          {ms.description && (
-                            <p className="text-xs text-slate-500 mt-0.5 line-clamp-1">{ms.description}</p>
-                          )}
+                          <span className="text-[11px] text-slate-400 font-medium">
+                            Due: {ms.due_date ? formatDate(ms.due_date) : 'Unscheduled'}
+                          </span>
                         </div>
                       </div>
 
-                      {/* Dates and Mark Complete Button (NO "+") */}
-                      <div className="flex items-center gap-3">
-                        <div className="text-right text-xs">
-                          <span className="text-[10px] text-slate-400 font-bold block uppercase tracking-wider">
-                            Target Date: {ms.due_date ? formatDate(ms.due_date) : 'Not scheduled'}
-                          </span>
-                          {ms.actual_date && (
-                            <span className="text-[11px] font-bold text-emerald-600 block">
-                              Completed: {formatDate(ms.actual_date)}
-                            </span>
-                          )}
-                        </div>
-
+                      <div className="flex items-center gap-2">
                         {!isComplete && (
                           <button
                             type="button"
@@ -361,123 +296,49 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
                             <span>Mark Done</span>
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          onClick={() => onEditMilestone(ms)}
+                          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                          title="Edit"
+                        >
+                          <Edit2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (confirm(`Delete milestone "${ms.title}"?`)) onDeleteMilestone(ms.id);
+                          }}
+                          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
 
-                    {/* Progress Bar & Quick Adjust */}
-                    <div className="space-y-2 pt-2 border-t border-slate-100/80">
-                      <div className="flex items-center justify-between text-xs">
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-slate-700">Stage Completion:</span>
-                          <span className="font-extrabold text-brand-700">{ms.progress}%</span>
-                          {milestoneTasks.length > 0 && (
+                    <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                      <div className="flex items-center justify-between text-xs font-semibold text-slate-700">
+                        <span>Completion: {ms.progress}%</span>
+                        <div className="flex items-center gap-1">
+                          {[25, 50, 75, 100].map(pct => (
                             <button
+                              key={pct}
                               type="button"
-                              onClick={() => setExpandedMilestoneId(isExpanded ? null : ms.id)}
-                              className="text-[11px] text-slate-500 hover:text-slate-800 flex items-center gap-0.5 font-semibold ml-2 underline cursor-pointer"
+                              onClick={() => handleQuickProgressAdjust(ms, pct)}
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
+                                ms.progress === pct
+                                  ? 'bg-brand-600 text-white border-brand-600'
+                                  : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                              }`}
                             >
-                              {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-                              <span>{completedTasks} of {milestoneTasks.length} tasks</span>
+                              {pct}%
                             </button>
-                          )}
-                        </div>
-
-                        <div className="flex items-center gap-1.5">
-                          <select
-                            value={ms.status}
-                            onChange={(e) => handleStatusSelect(ms, e.target.value as MilestoneStatus)}
-                            className="px-2 py-0.5 rounded-lg border border-slate-200 bg-white text-[11px] font-bold text-slate-700 focus:ring-1 focus:ring-brand-500"
-                          >
-                            <option value="not_started">Status: Not Started</option>
-                            <option value="in_progress">Status: In Progress</option>
-                            <option value="on_hold">Status: On Hold</option>
-                            <option value="delayed">Status: Delayed</option>
-                            <option value="completed">Status: Completed</option>
-                          </select>
-
-                          <button
-                            type="button"
-                            onClick={() => onEditMilestone(ms)}
-                            className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
-                            title="Edit Milestone"
-                          >
-                            <Edit2 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (confirm(`Delete milestone "${ms.title}"?`)) onDeleteMilestone(ms.id);
-                            }}
-                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
-                            title="Delete Milestone"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          ))}
                         </div>
                       </div>
-
                       <ProgressBar value={ms.progress} height="sm" />
-
-                      <div className="flex items-center gap-1 pt-0.5">
-                        <span className="text-[11px] text-slate-400 font-semibold mr-1">Quick adjust:</span>
-                        {[25, 50, 75, 100].map(pct => (
-                          <button
-                            key={pct}
-                            type="button"
-                            onClick={() => handleQuickProgressAdjust(ms, pct)}
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
-                              ms.progress === pct
-                                ? 'bg-brand-600 text-white border-brand-600'
-                                : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                            }`}
-                          >
-                            {pct}%
-                          </button>
-                        ))}
-                      </div>
-
-                      {/* Expandable tasks under this milestone */}
-                      {isExpanded && milestoneTasks.length > 0 && (
-                        <div className="mt-3 p-3 bg-slate-50 rounded-xl space-y-2 border border-slate-200">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                            Milestone Action Items
-                          </span>
-                          <div className="space-y-1.5">
-                            {milestoneTasks.map(t => (
-                              <div
-                                key={t.id}
-                                className="flex items-center justify-between text-xs p-1.5 bg-white rounded-lg border border-slate-200/80"
-                              >
-                                <div className="flex items-center gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => onToggleTaskComplete(t)}
-                                    className="cursor-pointer"
-                                  >
-                                    {t.status === 'Completed' ? (
-                                      <CheckSquare className="w-4 h-4 text-emerald-600" />
-                                    ) : (
-                                      <Square className="w-4 h-4 text-slate-400" />
-                                    )}
-                                  </button>
-                                  <span
-                                    className={`font-semibold ${
-                                      t.status === 'Completed'
-                                        ? 'line-through text-slate-400'
-                                        : 'text-slate-800'
-                                    }`}
-                                  >
-                                    {t.title}
-                                  </span>
-                                </div>
-                                <span className="text-[10px] font-bold text-slate-400">
-                                  {t.due_date ? formatDate(t.due_date) : ''}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
                     </div>
                   </div>
                 );
@@ -487,34 +348,48 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
         </div>
       )}
 
-      {/* ── 4. SUB-VIEW: TASKS & SITE CHECKLIST ── */}
+      {/* ── 4. SUB-VIEW: SITE TASKS CHECKLIST ── */}
       {activeSubTab === 'tasks' && (
         <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-slate-700">
+              Checklist Items ({tasks.filter(t => t.status === 'Completed').length} of {tasks.length} Completed)
+            </span>
+            <button
+              type="button"
+              onClick={onOpenAddTask}
+              className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+            >
+              <CheckSquare className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Add Task</span>
+            </button>
+          </div>
+
           {tasks.length === 0 ? (
             <EmptyState
               icon={CheckSquare}
-              title="No checklist tasks created for this project"
-              description="Break milestones down into actionable on-site tasks, assign tradesmen or supervisors, and track completion."
+              title="No checklist tasks created"
+              description="Break stages down into quick on-site tasks."
               actionLabel="Add Task"
               onAction={onOpenAddTask}
             />
           ) : (
-            <div className="bg-white rounded-2xl border border-slate-200/90 shadow-card divide-y divide-slate-100 overflow-hidden">
+            <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden shadow-xs">
               {tasks.map((task) => {
                 const isCompleted = task.status === 'Completed';
 
                 return (
                   <div
                     key={task.id}
-                    className={`p-4 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors ${
+                    className={`p-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors ${
                       isCompleted ? 'bg-slate-50/40' : ''
                     }`}
                   >
-                    <div className="flex items-start gap-3 flex-1 min-w-0">
+                    <div className="flex items-center gap-3 flex-1 min-w-0">
                       <button
                         type="button"
                         onClick={() => onToggleTaskComplete(task)}
-                        className="mt-0.5 text-slate-400 hover:text-emerald-600 transition-colors cursor-pointer shrink-0"
+                        className="text-slate-400 hover:text-emerald-600 transition-colors cursor-pointer shrink-0"
                       >
                         {isCompleted ? (
                           <CheckSquare className="w-5 h-5 text-emerald-600" />
@@ -525,36 +400,17 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
 
                       <div className="min-w-0">
                         <span
-                          className={`text-xs sm:text-sm font-bold block ${
+                          className={`text-xs sm:text-sm font-semibold block truncate ${
                             isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
                           }`}
                         >
                           {task.title}
                         </span>
-                        {task.description && (
-                          <p className="text-xs text-slate-500 mt-0.5 truncate">{task.description}</p>
+                        {task.due_date && (
+                          <span className="text-[10px] text-slate-400 font-medium">
+                            Due {formatDate(task.due_date)}
+                          </span>
                         )}
-                        <div className="flex flex-wrap items-center gap-2 mt-1">
-                          {task.due_date && (
-                            <span className="text-[10px] text-slate-400 flex items-center gap-1 font-semibold">
-                              <Calendar className="w-3 h-3" />
-                              <span>Due {formatDate(task.due_date)}</span>
-                            </span>
-                          )}
-                          {task.priority && (
-                            <span
-                              className={`text-[9px] font-black uppercase px-1.5 py-0.2 rounded ${
-                                task.priority === 'High'
-                                  ? 'bg-rose-100 text-rose-800'
-                                  : task.priority === 'Medium'
-                                  ? 'bg-amber-100 text-amber-800'
-                                  : 'bg-slate-100 text-slate-700'
-                              }`}
-                            >
-                              {task.priority} Priority
-                            </span>
-                          )}
-                        </div>
                       </div>
                     </div>
 
@@ -562,7 +418,7 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
                       <button
                         type="button"
                         onClick={() => onEditTask(task)}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer"
+                        className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
                         title="Edit Task"
                       >
                         <Edit2 className="w-3.5 h-3.5" />
@@ -572,7 +428,7 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
                         onClick={() => {
                           if (confirm(`Delete task "${task.title}"?`)) onDeleteTask(task.id);
                         }}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
+                        className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
                         title="Delete Task"
                       >
                         <Trash2 className="w-3.5 h-3.5" />

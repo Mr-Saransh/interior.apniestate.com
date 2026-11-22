@@ -13,6 +13,7 @@ interface MilestoneModalProps {
   onClose: () => void;
   projectId: string;
   milestoneToEdit?: Milestone | null;
+  defaultDueDate?: string;
 }
 
 const COMMON_MILESTONES = [
@@ -32,7 +33,8 @@ export const MilestoneModal: React.FC<MilestoneModalProps> = ({
   isOpen,
   onClose,
   projectId,
-  milestoneToEdit
+  milestoneToEdit,
+  defaultDueDate
 }) => {
   const { addMilestone, updateMilestone } = useApp();
   const isEdit = Boolean(milestoneToEdit);
@@ -58,12 +60,12 @@ export const MilestoneModal: React.FC<MilestoneModalProps> = ({
       setTitle('');
       setDescription('');
       setStartDate('');
-      setDueDate('');
+      setDueDate(defaultDueDate || '');
       setStatus('pending');
       setProgress(0);
     }
     setErrorMessage(null);
-  }, [milestoneToEdit, isOpen]);
+  }, [milestoneToEdit, defaultDueDate, isOpen]);
 
   const handleStatusChange = (newStatus: MilestoneStatus) => {
     setStatus(newStatus);

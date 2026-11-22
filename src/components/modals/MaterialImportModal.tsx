@@ -6,6 +6,7 @@
 import React, { useState, useRef } from 'react';
 import { Modal } from '../common/Modal';
 import { useApp } from '../../context/AppContext';
+import * as XLSX from 'xlsx';
 import {
   UploadCloud,
   FileSpreadsheet,
@@ -19,7 +20,9 @@ import {
   CheckSquare,
   Square,
   SlidersHorizontal,
-  Package
+  Package,
+  Download,
+  Info
 } from 'lucide-react';
 import {
   parseSpreadsheetFile,
@@ -102,6 +105,85 @@ export const MaterialImportModal: React.FC<MaterialImportModalProps> = ({
   const handleModalClose = () => {
     resetState();
     onClose();
+  };
+
+  const handleDownloadSampleExcel = () => {
+    const sampleRows = [
+      {
+        'Item Name': '18mm Marine Plywood (BWP 710)',
+        'Category': 'Plywood & Boards',
+        'Quantity': 30,
+        'Unit': 'Sheets',
+        'Rate': 2450,
+        'Specification': 'Greenply / Century 8x4 ft Calibrated'
+      },
+      {
+        'Item Name': '1mm High Gloss Laminate',
+        'Category': 'Laminates & Veneer',
+        'Quantity': 20,
+        'Unit': 'Sheets',
+        'Rate': 1850,
+        'Specification': 'Merino White / Frosty Matte'
+      },
+      {
+        'Item Name': 'Soft-Close Concealed Hinges (Crank 0)',
+        'Category': 'Hardware & Fittings',
+        'Quantity': 80,
+        'Unit': 'Pcs',
+        'Rate': 260,
+        'Specification': 'Hettich / Hafele with screws'
+      },
+      {
+        'Item Name': 'Telescopic Drawer Channels 18"',
+        'Category': 'Hardware & Fittings',
+        'Quantity': 16,
+        'Unit': 'Sets',
+        'Rate': 650,
+        'Specification': 'Ebco Heavy Duty 45kg load'
+      },
+      {
+        'Item Name': 'Asian Paints Royale Luxury Emulsion',
+        'Category': 'Paints & Primers',
+        'Quantity': 40,
+        'Unit': 'Litres',
+        'Rate': 480,
+        'Specification': 'Interior Matt finish'
+      },
+      {
+        'Item Name': '2x2 Vitrified Floor Tiles',
+        'Category': 'Tiles & Stone',
+        'Quantity': 150,
+        'Unit': 'Boxes',
+        'Rate': 750,
+        'Specification': 'Kajaria Double Charge Nano Gloss'
+      }
+    ];
+
+    const ws = XLSX.utils.json_to_sheet(sampleRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Materials');
+    XLSX.writeFile(wb, 'apniestate_materials_sample.xlsx');
+  };
+
+  const handleDownloadSampleCsv = () => {
+    const csvContent =
+      'Item Name,Category,Quantity,Unit,Rate,Specification\n' +
+      '"18mm Marine Plywood (BWP 710)","Plywood & Boards",30,Sheets,2450,"Greenply / Century 8x4 ft"\n' +
+      '"1mm High Gloss Laminate","Laminates & Veneer",20,Sheets,1850,"Merino White / Frosty Matte"\n' +
+      '"Soft-Close Concealed Hinges","Hardware & Fittings",80,Pcs,260,"Hettich / Hafele"\n' +
+      '"Telescopic Drawer Channels 18\\"","Hardware & Fittings",16,Sets,650,"Ebco Heavy Duty"\n' +
+      '"Asian Paints Royale Luxury Emulsion","Paints & Primers",40,Litres,480,"Interior Matt finish"\n' +
+      '"2x2 Vitrified Floor Tiles","Tiles & Stone",150,Boxes,750,"Kajaria Double Charge"\n';
+
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', 'apniestate_materials_sample.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const processFile = async (uploadedFile: File) => {
@@ -248,11 +330,43 @@ export const MaterialImportModal: React.FC<MaterialImportModalProps> = ({
       <div className="space-y-4">
         {/* Upload Zone when no items loaded or user re-uploads */}
         {(!file || items.length === 0) && (
-          <div
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={handleDrop}
-            className="border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-2xl p-8 text-center transition-all bg-slate-50/50 hover:bg-brand-50/20"
-          >
+          <div className="space-y-3.5">
+            {/* SAMPLE TEMPLATE & GUIDELINES BANNER */}
+            <div className="p-3.5 rounded-2xl bg-indigo-50/70 border border-indigo-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+                  <FileSpreadsheet className="w-4 h-4 text-indigo-600" />
+                  <span>Standard Material Import Template</span>
+                </div>
+                <p className="text-[11px] text-indigo-800 mt-0.5">
+                  Download our pre-formatted sample to see accepted columns: <strong>Item Name, Category, Quantity, Unit, Rate, Specification</strong>.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleDownloadSampleExcel}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-indigo-700 text-xs font-bold border border-indigo-300 shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Sample Excel (.xlsx)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadSampleCsv}
+                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold border border-slate-300 shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Sample CSV</span>
+                </button>
+              </div>
+            </div>
+
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={handleDrop}
+              className="border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-2xl p-7 text-center transition-all bg-slate-50/50 hover:bg-brand-50/20"
+            >
             <input
               type="file"
               ref={fileInputRef}
@@ -286,6 +400,7 @@ export const MaterialImportModal: React.FC<MaterialImportModalProps> = ({
               </button>
             </div>
           </div>
+        </div>
         )}
 
         {/* Parsing Error or Warnings */}

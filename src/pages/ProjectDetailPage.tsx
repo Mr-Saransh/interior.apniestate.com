@@ -193,7 +193,7 @@ export const ProjectDetailPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<PrimaryProjectTab>('Overview');
   const [financeSubTab, setFinanceSubTab] = useState<'obligations' | 'transactions' | 'expenses' | 'budget'>('obligations');
-  const [milestoneSubTab, setMilestoneSubTab] = useState<'timeline' | 'dpr' | 'tasks'>('timeline');
+  const [milestoneSubTab, setMilestoneSubTab] = useState<'timeline' | 'tasks'>('timeline');
   const [plansSubTab, setPlansSubTab] = useState<'blueprints' | 'rooms' | 'client_requests'>('blueprints');
 
   // Partial Payment and Document Import Modals
@@ -286,7 +286,7 @@ export const ProjectDetailPage: React.FC = () => {
         setActiveTab('Materials');
       } else if (['Milestones', 'Daily Updates', 'Tasks'].includes(initialProjectDetailTab as any)) {
         setActiveTab('Milestones');
-        if (initialProjectDetailTab === 'Daily Updates') setMilestoneSubTab('dpr');
+        if (initialProjectDetailTab === 'Daily Updates') setMilestoneSubTab('timeline');
         else if (initialProjectDetailTab === 'Tasks') setMilestoneSubTab('tasks');
         else setMilestoneSubTab('timeline');
       } else if (['Rooms', 'BOQ', 'Documents', 'Notes', 'Client Requests'].includes(initialProjectDetailTab as any)) {
@@ -808,7 +808,7 @@ export const ProjectDetailPage: React.FC = () => {
           icon={Package}
           title="No Project Selected"
           description="You don't have any projects in your studio yet. Create your first project to start managing rooms, BOQs, site expenses, milestones, and daily updates."
-          actionLabel="+ Add New Project"
+          actionLabel="Add New Project"
           onAction={() => setIsNewProjectModalOpen(true)}
         />
       </div>
@@ -1020,7 +1020,7 @@ export const ProjectDetailPage: React.FC = () => {
                   className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <IndianRupee className="w-3.5 h-3.5" />
-                  <span>+ Record Payment</span>
+                  <span>Record Payment</span>
                 </button>
                 <button
                   type="button"
@@ -1028,15 +1028,15 @@ export const ProjectDetailPage: React.FC = () => {
                   className="px-3.5 py-2 rounded-xl bg-brand-500 hover:bg-brand-400 text-white text-xs font-bold transition-all shadow-xs flex items-center gap-1.5 cursor-pointer"
                 >
                   <UploadCloud className="w-3.5 h-3.5" />
-                  <span>+ Import Materials (PDF/Excel)</span>
+                  <span>Import Materials (PDF/Excel)</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setIsDailyUpdateModalOpen(true)}
+                  onClick={() => setActiveTab('Milestones')}
                   className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition-all border border-slate-700 flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Clock className="w-3.5 h-3.5 text-amber-400" />
-                  <span>+ Post DPR Update</span>
+                  <Calendar className="w-3.5 h-3.5 text-brand-400" />
+                  <span>Schedule & Tasks</span>
                 </button>
                 <button
                   type="button"
@@ -1044,7 +1044,7 @@ export const ProjectDetailPage: React.FC = () => {
                   className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition-all border border-slate-700 flex items-center gap-1.5 cursor-pointer"
                 >
                   <Flag className="w-3.5 h-3.5 text-blue-400" />
-                  <span>+ Add Milestone</span>
+                  <span>Add Milestone</span>
                 </button>
               </div>
             </div>
@@ -1272,9 +1272,9 @@ export const ProjectDetailPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="rounded-xl bg-[#F4F6FA] border border-[#E5E7EB] p-2.5">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Site Updates</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Milestones</span>
                       <span className="text-sm font-extrabold text-slate-900 tabular-nums">
-                        {projectDailyUpdates.length} reports
+                        {projectMilestones.filter(m => m.status === 'completed' || m.status === 'Completed' || m.progress === 100).length}/{projectMilestones.length}
                       </span>
                     </div>
                     <div className="rounded-xl bg-[#F4F6FA] border border-[#E5E7EB] p-2.5">
@@ -1556,6 +1556,7 @@ export const ProjectDetailPage: React.FC = () => {
           onOpenAddMaterial={() => setIsMaterialModalOpen(true)}
           onOpenImportMaterials={() => setIsMaterialImportModalOpen(true)}
           onOpenReceiveStock={(mat) => setIsMaterialTransactionModalOpen(true, mat, 'in')}
+          onOpenLogConsumption={(mat) => setIsMaterialTransactionModalOpen(true, mat, 'out')}
           onOpenStockHistory={(mat) => setHistoryMaterial(mat)}
           onEditMaterial={(mat) => setIsMaterialModalOpen(true, mat)}
           onDeleteMaterial={(mat) => setMaterialToDelete(mat)}
@@ -1567,7 +1568,6 @@ export const ProjectDetailPage: React.FC = () => {
         <ProjectMilestonesSection
           project={project}
           milestones={projectMilestones}
-          dailyUpdates={projectDailyUpdates}
           tasks={projectTasks}
           activeSubTab={milestoneSubTab}
           onSubTabChange={setMilestoneSubTab}
@@ -1575,9 +1575,6 @@ export const ProjectDetailPage: React.FC = () => {
           onEditMilestone={(ms) => setIsMilestoneModalOpen(true, ms)}
           onDeleteMilestone={(id) => deleteMilestone(id)}
           onUpdateMilestone={updateMilestone}
-          onOpenAddDailyUpdate={() => setIsDailyUpdateModalOpen(true)}
-          onEditDailyUpdate={(u) => setIsDailyUpdateModalOpen(true, u)}
-          onDeleteDailyUpdate={(id) => deleteDailyUpdate(id)}
           onOpenAddTask={() => {
             setProjectTaskToEdit(null);
             setIsProjectTaskModalOpen(true);

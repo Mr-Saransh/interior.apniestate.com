@@ -175,7 +175,7 @@ export const ProjectPlansSection: React.FC<ProjectPlansSectionProps> = ({
               className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <UploadCloud className="w-4 h-4 text-brand-400" />
-              <span>+ Upload Blueprint</span>
+              <span>Upload Blueprint</span>
             </button>
           )}
 
@@ -187,7 +187,7 @@ export const ProjectPlansSection: React.FC<ProjectPlansSectionProps> = ({
                 className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4 text-emerald-400" />
-                <span>+ Add Room</span>
+                <span>Add Room</span>
               </button>
               <button
                 type="button"
@@ -195,7 +195,7 @@ export const ProjectPlansSection: React.FC<ProjectPlansSectionProps> = ({
                 className="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>+ Add BOQ Item</span>
+                <span>Add Item</span>
               </button>
             </>
           )}
@@ -315,7 +315,7 @@ export const ProjectPlansSection: React.FC<ProjectPlansSectionProps> = ({
               icon={Layers}
               title="No rooms configured for this project"
               description="Add rooms (e.g., Living Room, Master Bedroom, Modular Kitchen) to partition budgets and allocate BOQ items."
-              actionLabel="+ Add First Room"
+              actionLabel="Add Room"
               onAction={onOpenAddRoom}
             />
           ) : (
@@ -372,7 +372,7 @@ export const ProjectPlansSection: React.FC<ProjectPlansSectionProps> = ({
                         onClick={() => onOpenAddBOQItem(room.id)}
                         className="text-brand-600 hover:text-brand-700 font-bold underline"
                       >
-                        + Add Item
+                        Add Item
                       </button>
                     </div>
                   </div>

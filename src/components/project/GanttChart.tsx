@@ -249,7 +249,7 @@ export const GanttChart: React.FC<GanttChartProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold shadow-xs cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>+ Milestone</span>
+              <span>Milestone</span>
             </button>
           )}
         </div>

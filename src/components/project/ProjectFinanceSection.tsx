@@ -247,7 +247,7 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>+ Record Payment</span>
+                <span>Record Payment</span>
               </button>
               <button
                 type="button"
@@ -255,7 +255,7 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
                 className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
               >
                 <Calendar className="w-3.5 h-3.5 text-brand-400" />
-                <span>+ Add Payment Stage</span>
+                <span>Add Payment Stage</span>
               </button>
             </>
           )}
@@ -267,7 +267,7 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
               className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>+ Record Transaction</span>
+              <span>Record Payment</span>
             </button>
           )}
 
@@ -278,7 +278,7 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
               className="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>+ Add Site Expense</span>
+              <span>Add Expense</span>
             </button>
           )}
         </div>
@@ -292,7 +292,7 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
               icon={Receipt}
               title="No payment stages or milestone obligations created yet"
               description="Break down the project contract into staged payments (e.g. 10% Advance, 40% Structure, 40% Woodwork, 10% Handover) to track partial receipts."
-              actionLabel="+ Create First Payment Stage"
+              actionLabel="Create Payment Stage"
               onAction={onOpenAddMilestone}
             />
           ) : (
@@ -373,7 +373,7 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
                                   className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px] border border-emerald-200 transition-colors cursor-pointer"
                                   title="Record partial or full payment"
                                 >
-                                  + Record Payment
+                                  Record Payment
                                 </button>
                               )}
                               <button
@@ -424,8 +424,8 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
             <EmptyState
               icon={CreditCard}
               title="No payment transactions logged in this project ledger"
-              description="Click '+ Record Payment' above to log bank transfers, UPI receipts, or cheques against project milestones."
-              actionLabel="+ Record First Transaction"
+              description="Click 'Record Payment' above to log bank transfers, UPI receipts, or cheques against project milestones."
+              actionLabel="Record Payment"
               onAction={() => onOpenRecordPayment()}
             />
           ) : (
@@ -528,7 +528,7 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
               icon={IndianRupee}
               title="No expenses found"
               description="Record site expenses, vendor payments, and daily material purchases."
-              actionLabel="+ Add Site Expense"
+              actionLabel="Add Expense"
               onAction={onOpenAddExpense}
             />
           ) : (

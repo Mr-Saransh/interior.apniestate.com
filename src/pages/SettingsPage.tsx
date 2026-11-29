@@ -29,13 +29,20 @@ import { formatDate } from '../utils/formatters';
 
 export const SettingsPage: React.FC = () => {
   const { resetToDemoData, setIsPricingModalOpen } = useApp();
-  const { user, profile, organization, isDemoMode, trialStatus, daysRemaining } = useAuth();
+  const { user, profile, organization, isDemoMode, trialStatus, daysRemaining, changePassword } = useAuth();
 
   // Basic Profile
   const [studioName, setStudioName] = useState('Mehta Design Studio');
   const [ownerName, setOwnerName] = useState('Aarav Mehta');
   const [email, setEmail] = useState('aarav@studio.com');
   const [phone, setPhone] = useState('+91 98201 55901');
+
+  // Password / Security State
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState(false);
+  const [isUpdatingPassword, setIsUpdatingPassword] = useState(false);
 
   // Enterprise Company Configuration
   const [companyEmail, setCompanyEmail] = useState('');
@@ -56,7 +63,7 @@ export const SettingsPage: React.FC = () => {
 
   const [savedSuccess, setSavedSuccess] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [activeTab, setActiveTab] = useState<'identity' | 'billing' | 'plan'>('identity');
+  const [activeTab, setActiveTab] = useState<'identity' | 'billing' | 'plan' | 'security'>('identity');
 
   useEffect(() => {
     if (profile) {
@@ -135,11 +142,12 @@ export const SettingsPage: React.FC = () => {
               { id: 'identity', label: 'Profile' },
               { id: 'billing', label: 'Billing & GST' },
               { id: 'plan', label: 'Plan & Reset' },
+              { id: 'security', label: 'Security & Password' },
             ].map((tab) => (
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id as 'identity' | 'billing' | 'plan')}
+                onClick={() => setActiveTab(tab.id as any)}
                 className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                   activeTab === tab.id
                     ? 'bg-[#1D4ED8] text-white'
@@ -444,6 +452,94 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
         </>
+        )}
+
+        {/* 4. Security & Password Tab */}
+        {activeTab === 'security' && (
+          <div className="bg-white border border-[#E5E7EB] rounded-2xl p-6 space-y-5 shadow-sm">
+            <div className="flex items-center gap-2.5 pb-3 border-b border-slate-100">
+              <Lock className="w-5 h-5 text-blue-600" />
+              <div>
+                <h2 className="text-base font-bold font-display text-slate-900">Security & Password</h2>
+                <p className="text-xs text-slate-500">Update your workspace login credentials</p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+              Logged in as: <strong className="text-slate-900">{email}</strong>
+            </div>
+
+            {passwordError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-500" />
+                <span>{passwordError}</span>
+              </div>
+            )}
+
+            {passwordSuccess && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
+                <span>Your permanent password has been updated successfully!</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-xl">
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">New Password</label>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Min. 6 characters"
+                  className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-600 mb-1">Confirm New Password</label>
+                <input
+                  type="password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-type new password"
+                  className="w-full px-3.5 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                />
+              </div>
+            </div>
+
+            <div>
+              <button
+                type="button"
+                disabled={isUpdatingPassword || !newPassword}
+                onClick={async () => {
+                  setPasswordError(null);
+                  if (newPassword.length < 6) {
+                    setPasswordError('Password must be at least 6 characters.');
+                    return;
+                  }
+                  if (newPassword !== confirmPassword) {
+                    setPasswordError('Passwords do not match.');
+                    return;
+                  }
+                  setIsUpdatingPassword(true);
+                  try {
+                    await changePassword(newPassword);
+                    setPasswordSuccess(true);
+                    setNewPassword('');
+                    setConfirmPassword('');
+                    setTimeout(() => setPasswordSuccess(false), 3000);
+                  } catch (err: any) {
+                    setPasswordError(err?.message || 'Failed to update password.');
+                  } finally {
+                    setIsUpdatingPassword(false);
+                  }
+                }}
+                className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-50"
+              >
+                {isUpdatingPassword ? 'Updating Password...' : 'Update Password'}
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Action Button */}

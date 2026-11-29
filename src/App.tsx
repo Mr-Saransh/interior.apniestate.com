@@ -46,6 +46,7 @@ import { NotificationsDrawer } from './components/modals/NotificationsDrawer';
 import { BOQModal } from './components/modals/BOQModal';
 import { GenericQuotationModal } from './components/quotations/GenericQuotationModal';
 import { SpecificQuotationModal } from './components/quotations/SpecificQuotationModal';
+import { ChangePasswordModal } from './components/modals/ChangePasswordModal';
 import { Building2 } from 'lucide-react';
 
 const MainContent: React.FC = () => {
@@ -284,6 +285,7 @@ const MainContent: React.FC = () => {
       />
       <PricingModal />
       <NotificationsDrawer />
+      <ChangePasswordModal isOpen={Boolean(currentUser?.mustChangePassword)} isForced={true} />
     </AppLayout>
   );
 };

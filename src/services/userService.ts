@@ -2,6 +2,8 @@
 // APNI ESTATE INTERIORS - CENTRAL USER REGISTRATION & APPROVAL SERVICE
 // ==============================================================================
 
+import { UserRole } from '../types';
+
 export interface RegisteredUser {
   id: string;
   email: string;
@@ -21,6 +23,11 @@ export interface RegisteredUser {
   razorpayPaymentId?: string;
   registeredAt: string;
   notes?: string;
+  organizationId?: string;
+  role?: UserRole;
+  isTeamMember?: boolean;
+  invitedBy?: string;
+  mustChangePassword?: boolean;
 }
 
 const STORAGE_KEY = 'apni_estate_registered_users';
@@ -314,6 +321,95 @@ class UserService {
   public deleteUser(emailOrId: string): void {
     const target = emailOrId.trim().toLowerCase();
     const users = this.getUsers().filter(u => u.id !== target && u.email.toLowerCase() !== target);
+    this.saveUsers(users);
+  }
+
+  public createTeamMember(params: {
+    email: string;
+    fullName: string;
+    role: UserRole;
+    phone?: string;
+    organizationId: string;
+    studioName: string;
+    plan?: 'standard' | 'professional' | 'prime';
+    tempPassword: string;
+    invitedBy?: string;
+  }): RegisteredUser {
+    const cleanEmail = params.email.trim().toLowerCase();
+    const users = this.getUsers();
+    let existing = users.find(u => u.email.toLowerCase() === cleanEmail);
+
+    if (existing) {
+      if (existing.organizationId && existing.organizationId !== params.organizationId) {
+        throw new Error(`User with email "${cleanEmail}" is already registered in another workspace.`);
+      }
+      existing.fullName = params.fullName.trim();
+      existing.phone = (params.phone || '').trim();
+      existing.role = params.role;
+      existing.password = params.tempPassword;
+      existing.organizationId = params.organizationId;
+      existing.studioName = params.studioName;
+      existing.mustChangePassword = true;
+      existing.isTeamMember = true;
+      existing.status = 'active';
+      this.saveUsers(users);
+      return existing;
+    }
+
+    const newMember: RegisteredUser = {
+      id: `usr_team_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      email: cleanEmail,
+      password: params.tempPassword,
+      fullName: params.fullName.trim(),
+      studioName: params.studioName,
+      phone: (params.phone || '').trim(),
+      city: 'Studio Site',
+      emailVerified: true,
+      status: 'active',
+      plan: params.plan || 'standard',
+      organizationId: params.organizationId,
+      role: params.role,
+      isTeamMember: true,
+      invitedBy: params.invitedBy,
+      mustChangePassword: true,
+      registeredAt: new Date().toISOString()
+    };
+
+    users.push(newMember);
+    this.saveUsers(users);
+    return newMember;
+  }
+
+  public changePassword(email: string, newPassword: string): RegisteredUser {
+    const cleanEmail = email.trim().toLowerCase();
+    const users = this.getUsers();
+    const user = users.find(u => u.email.toLowerCase() === cleanEmail);
+    if (!user) {
+      throw new Error('User not found.');
+    }
+
+    user.password = newPassword;
+    user.mustChangePassword = false;
+    this.saveUsers(users);
+    return user;
+  }
+
+  public getTeamMembersByOrganization(organizationId: string): RegisteredUser[] {
+    if (!organizationId) return [];
+    return this.getUsers().filter(u => u.organizationId === organizationId);
+  }
+
+  public removeTeamMember(emailOrId: string, organizationId?: string): void {
+    const target = emailOrId.trim().toLowerCase();
+    const users = this.getUsers().filter(u => {
+      const match = u.id === target || u.email.toLowerCase() === target;
+      if (!match) return true;
+      // If organizationId is provided, only remove if it belongs to that org
+      if (organizationId && u.organizationId && u.organizationId !== organizationId) {
+        return true;
+      }
+      return false;
+    });
     this.saveUsers(users);
   }
 }

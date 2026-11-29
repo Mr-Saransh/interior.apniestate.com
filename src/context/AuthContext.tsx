@@ -32,6 +32,7 @@ interface AuthContextType {
   signInWithOtp: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
+  changePassword: (newPassword: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
 
@@ -45,11 +46,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!current) return null;
     const isDemo = current.email.toLowerCase() === 'apni@gmail.com';
     const cleanName = isDemo ? 'Aarav Mehta' : (current.fullName || current.email.split('@')[0]);
+    const orgId = current.organizationId || (isDemo ? 'org-demo-1' : `org_${current.id}`);
     return {
       id: current.id,
-      organization_id: isDemo ? 'org-demo-1' : `org_${current.id}`,
+      organization_id: orgId,
       full_name: cleanName,
-      role: 'owner',
+      role: current.role || 'owner',
       created_at: current.registeredAt,
     } as Profile;
   });
@@ -60,12 +62,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const isDemo = current.email.toLowerCase() === 'apni@gmail.com';
     const cleanName = isDemo ? 'Aarav Mehta' : (current.fullName || current.email.split('@')[0]);
     const orgName = isDemo ? 'Apni Estate Studio' : (current.studioName || `${cleanName}'s Studio`);
+    const orgId = current.organizationId || (isDemo ? 'org-demo-1' : `org_${current.id}`);
     return {
-      id: isDemo ? 'org-demo-1' : `org_${current.id}`,
+      id: orgId,
       name: orgName,
       subscription_status: (isDemo ? 'active' : current.status) as any,
       trial_ends_at: current.trialEndsAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-      plan: (isDemo ? 'prime' : (current.plan || 'professional')) as any,
+      plan: (isDemo ? 'prime' : (current.plan || 'standard')) as any,
       created_at: current.registeredAt,
       updated_at: current.registeredAt,
     } as Organization;
@@ -103,13 +106,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const isDemo = current.email.toLowerCase() === 'apni@gmail.com';
         const cleanName = isDemo ? 'Aarav Mehta' : (current.fullName || current.email.split('@')[0]);
         const orgName = isDemo ? 'Apni Estate Studio' : (current.studioName || `${cleanName}'s Studio`);
-        const orgId = isDemo ? 'org-demo-1' : `org_${current.id}`;
+        const orgId = current.organizationId || (isDemo ? 'org-demo-1' : `org_${current.id}`);
         
         setProfile({
           id: current.id,
           organization_id: orgId,
           full_name: cleanName,
-          role: 'owner',
+          role: current.role || 'owner',
           created_at: current.registeredAt,
         } as Profile);
 
@@ -118,7 +121,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           name: orgName,
           subscription_status: (isDemo ? 'active' : current.status) as any,
           trial_ends_at: current.trialEndsAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-          plan: (isDemo ? 'prime' : (current.plan || 'professional')) as any,
+          plan: (isDemo ? 'prime' : (current.plan || 'standard')) as any,
           created_at: current.registeredAt,
           updated_at: current.registeredAt,
         } as Organization);
@@ -306,6 +309,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // handled via OTP
   };
 
+  const changePassword = async (newPassword: string): Promise<void> => {
+    const current = registeredUser || userService.getCurrentUser();
+    if (!current?.email) throw new Error('No active user logged in.');
+    const updated = userService.changePassword(current.email, newPassword);
+    setRegisteredUser(updated);
+  };
+
   const refreshProfile = async (): Promise<void> => {
     const current = userService.getCurrentUser();
     setRegisteredUser(current);
@@ -333,6 +343,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signInWithOtp,
         signOut,
         resetPassword,
+        changePassword,
         refreshProfile
       }}
     >

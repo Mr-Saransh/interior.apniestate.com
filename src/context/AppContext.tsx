@@ -63,6 +63,7 @@ import { leadService } from '../services/leadService';
 import { taskService } from '../services/taskService';
 import { documentService } from '../services/documentService';
 import { teamService } from '../services/teamService';
+import { userService } from '../services/userService';
 import { vendorService } from '../services/vendorService';
 import { paymentService } from '../services/paymentService';
 import { purchaseService } from '../services/purchaseService';
@@ -231,7 +232,14 @@ interface AppContextType {
   deleteDocument: (id: string, storagePath?: string) => Promise<void>;
 
   // Team Actions
+  addTeamMember: (memberData: {
+    fullName: string;
+    email: string;
+    role: UserRole;
+    phone?: string;
+  }) => Promise<{ tempPassword: string; member: StaffMember }>;
   updateMemberRole: (profileId: string, newRole: UserRole) => Promise<void>;
+  deleteTeamMember: (memberId: string) => Promise<void>;
 
   // Vendor Actions
   addVendor: (vendor: Partial<Vendor>) => Promise<Vendor>;
@@ -441,7 +449,20 @@ export const isDemoTaskItem = (t: any): boolean => {
 
 export const isDemoStaffItem = (s: any): boolean => {
   if (!s || typeof s !== 'object') return false;
-  return DEMO_STAFF_IDS.has(s.id) || s.full_name === 'Aarav Mehta' || s.full_name === 'Priya Sharma';
+  const name = (s.full_name || '').toLowerCase();
+  const email = (s.email || '').toLowerCase();
+  return (
+    DEMO_STAFF_IDS.has(s.id) ||
+    (typeof s.id === 'string' && (s.id.startsWith('staff-') || s.id.startsWith('demo-'))) ||
+    s.organization_id === 'demo-org' ||
+    s.organization_id === 'org-demo-1' ||
+    email === 'aarav@apniestate.in' ||
+    email === 'priya@apniestate.in' ||
+    email === 'rohan@apniestate.in' ||
+    name.includes('aarav mehta') ||
+    name.includes('priya sharma') ||
+    name.includes('rohan deshmukh')
+  );
 };
 
 export const isDemoVendorItem = (v: any): boolean => {
@@ -677,18 +698,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         id: currentUser?.id || profile?.id || 'owner-1',
         organization_id: activeTenantId,
         full_name: currentUser?.fullName || profile?.full_name || currentUser?.email.split('@')[0] || 'Studio Owner',
-        role: 'owner',
+        email: currentUser?.email,
+        role: profile?.role || 'owner',
         status: 'Active',
         created_at: currentUser?.registeredAt || new Date().toISOString()
       };
       const saved = localStorage.getItem(`apni_estate_tenant_${activeTenantId}_team`);
-      if (!saved) return [defaultOwner];
-      try {
-        const parsed = (JSON.parse(saved) || []).filter((m: any) => !isDemoStaffItem(m));
-        return parsed.length > 0 ? parsed : [defaultOwner];
-      } catch {
-        return [defaultOwner];
+      let list: StaffMember[] = [defaultOwner];
+      if (saved) {
+        try {
+          const parsed = (JSON.parse(saved) || []).filter((m: any) => !isDemoStaffItem(m));
+          if (parsed.length > 0) list = parsed;
+        } catch {}
       }
+      const registeredTeam = userService.getTeamMembersByOrganization(activeTenantId);
+      for (const reg of registeredTeam) {
+        if (!list.some(m => m.id === reg.id || (reg.email && m.email?.toLowerCase() === reg.email.toLowerCase()))) {
+          list.push({
+            id: reg.id,
+            organization_id: activeTenantId,
+            full_name: reg.fullName,
+            email: reg.email,
+            role: reg.role || 'member',
+            phone: reg.phone || '',
+            status: 'Active',
+            created_at: reg.registeredAt
+          });
+        }
+      }
+      return list;
     }
     return [];
   });
@@ -1011,7 +1049,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         id: currentUser?.id || profile?.id || 'owner-1',
         organization_id: activeTenantId,
         full_name: currentUser?.fullName || profile?.full_name || currentUser?.email.split('@')[0] || 'Studio Owner',
-        role: 'owner',
+        email: currentUser?.email,
+        role: profile?.role || 'owner',
         status: 'Active',
         created_at: currentUser?.registeredAt || new Date().toISOString()
       };
@@ -1022,6 +1061,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const parsed = (JSON.parse(rawTeam) || []).filter((m: any) => !isDemoStaffItem(m));
           if (parsed.length > 0) loadedTeam = parsed;
         } catch {}
+      }
+      const registeredTeam = userService.getTeamMembersByOrganization(activeTenantId);
+      for (const reg of registeredTeam) {
+        if (!loadedTeam.some(m => m.id === reg.id || (reg.email && m.email?.toLowerCase() === reg.email.toLowerCase()))) {
+          loadedTeam.push({
+            id: reg.id,
+            organization_id: activeTenantId,
+            full_name: reg.fullName,
+            email: reg.email,
+            role: reg.role || 'member',
+            phone: reg.phone || '',
+            status: 'Active',
+            created_at: reg.registeredAt
+          });
+        }
       }
       setTeamMembers(loadedTeam);
       localStorage.setItem(`${prefix}team`, JSON.stringify(loadedTeam));
@@ -1178,7 +1232,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setBoqItems(remoteBOQ);
         setLeads(remoteLeads);
         setTasks(remoteTasks);
-        setTeamMembers(remoteTeam);
+        setTeamMembers(isDemoAccount ? remoteTeam : remoteTeam.filter(m => !isDemoStaffItem(m)));
         setDocuments(remoteDocs);
         setVendors(remoteVendors);
         setClientPayments(remotePayments);
@@ -1659,8 +1713,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // ============================================================================
-  // TEAM ROLE ACTIONS
+  // TEAM ACTIONS
   // ============================================================================
+  const addTeamMember = async (memberData: {
+    fullName: string;
+    email: string;
+    role: UserRole;
+    phone?: string;
+  }): Promise<{ tempPassword: string; member: StaffMember }> => {
+    const orgId = activeTenantId || organization?.id || `org_${currentUser?.id || 'default'}`;
+    const studioName = organization?.name || currentUser?.studioName || 'Your Studio';
+    const inviterName = currentUser?.fullName || profile?.full_name || 'Studio Owner';
+    const currentPlan = organization?.plan || currentUser?.plan || 'standard';
+
+    // Count created (non-owner) members
+    const nonOwnerMembers = teamMembers.filter(m => m.role !== 'owner' && m.id !== profile?.id && m.id !== currentUser?.id);
+    const result = await teamService.createTeamMember({
+      email: memberData.email,
+      fullName: memberData.fullName,
+      role: memberData.role,
+      phone: memberData.phone,
+      organizationId: orgId,
+      studioName,
+      inviterName,
+      currentPlan,
+      existingMemberCount: nonOwnerMembers.length
+    });
+
+    setTeamMembers(prev => {
+      const filtered = prev.filter(m => m.id !== result.member.id && m.email?.toLowerCase() !== result.member.email?.toLowerCase());
+      return [...filtered, result.member];
+    });
+
+    return result;
+  };
+
   const updateMemberRole = async (profileId: string, newRole: UserRole): Promise<void> => {
     if (isSupabaseConfigured && organization?.id) {
       try {
@@ -1670,6 +1757,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     setTeamMembers(prev => prev.map(m => m.id === profileId ? { ...m, role: newRole } : m));
+  };
+
+  const deleteTeamMember = async (memberId: string): Promise<void> => {
+    const target = teamMembers.find(m => m.id === memberId);
+    if (target?.role === 'owner') {
+      throw new Error('Primary Owner account cannot be removed.');
+    }
+    const orgId = activeTenantId || organization?.id;
+    await teamService.deleteTeamMember(memberId, target?.email, orgId);
+    setTeamMembers(prev => prev.filter(m => m.id !== memberId));
   };
 
   // ============================================================================
@@ -3125,7 +3222,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteTask,
         addDocument,
         deleteDocument,
+        addTeamMember,
         updateMemberRole,
+        deleteTeamMember,
         addVendor,
         updateVendor,
         deleteVendor,

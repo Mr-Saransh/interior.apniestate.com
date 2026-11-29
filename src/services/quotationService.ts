@@ -1,4 +1,4 @@
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, isValidUuid } from '../lib/supabase';
 import { Quotation, QuotationEvent, QuotationLine, QuotationStatus } from '../types';
 import { createShareToken, hashShareToken } from '../utils/shareTokens';
 
@@ -63,7 +63,7 @@ function mapQuotation(row: any): Quotation {
 
 export const quotationService = {
   async getQuotations(organizationId: string): Promise<Quotation[]> {
-    if (!isSupabaseConfigured) return [];
+    if (!isSupabaseConfigured || !isValidUuid(organizationId)) return [];
 
     try {
       const { data, error } = await supabase

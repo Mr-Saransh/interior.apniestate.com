@@ -87,6 +87,65 @@ export function getSmtpConfig(env = process.env) {
   return { smtpUser, smtpPass, transporter };
 }
 
+export function getSupabaseRestConfig(env = process.env) {
+  const url = (
+    env.VITE_SUPABASE_URL ||
+    env.NEXT_PUBLIC_SUPABASE_URL ||
+    env.SUPABASE_URL ||
+    ''
+  ).trim().replace(/\/+$/, '');
+  const key = (
+    env.SUPABASE_SERVICE_ROLE_KEY ||
+    env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    env.VITE_SUPABASE_ANON_KEY ||
+    env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_DEFAULT_KEY ||
+    env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  return { url, key };
+}
+
+export async function callSupabaseRpc(rpcName, params = {}, env = process.env) {
+  const { url, key } = getSupabaseRestConfig(env);
+  if (!url || !key) {
+    return {
+      ok: false,
+      status: 500,
+      code: 'CONFIG_MISSING',
+      error: 'Supabase URL or publishable key is missing in server environment variables.'
+    };
+  }
+
+  const response = await fetch(`${url}/rest/v1/rpc/${rpcName}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: key,
+      Authorization: `Bearer ${key}`,
+    },
+    body: JSON.stringify(params || {}),
+  });
+
+  const text = await response.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = null;
+  }
+
+  if (!response.ok) {
+    return {
+      ok: false,
+      status: response.status,
+      code: data?.code || '',
+      error: data?.message || data?.error || data?.hint || text || `Supabase RPC ${rpcName} failed`,
+    };
+  }
+
+  return { ok: true, status: response.status, data };
+}
+
 export function getSupabaseAdmin(env = process.env) {
   const url = env.VITE_SUPABASE_URL || env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL || '';
   const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY || '';

@@ -3,7 +3,7 @@
 // Additive management of granular custom roles and staff assignments
 // ==============================================================================
 
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, isValidUuid } from '../lib/supabase';
 import { CustomRole, PermissionKey, StaffMember } from '../types';
 
 export interface CreateCustomRoleInput {
@@ -25,7 +25,7 @@ export const roleService = {
    * Fetch all custom roles and their assigned permission keys
    */
   async getCustomRoles(organizationId?: string): Promise<CustomRole[]> {
-    if (!isSupabaseConfigured) return [];
+    if (!isSupabaseConfigured || !isValidUuid(organizationId)) return [];
 
     let roleQuery = supabase
       .from('custom_roles')

@@ -12,8 +12,7 @@ import {
   FolderKanban,
   Calculator,
   Check,
-  RefreshCw,
-  Sparkles
+  RefreshCw
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
@@ -44,7 +43,6 @@ export const TopBar: React.FC = () => {
     organization,
     currentUser,
     accessibleWorkspaces,
-    hasPersonalOrganization,
     isDemoMode,
     signOut,
     daysRemaining,
@@ -387,7 +385,7 @@ export const TopBar: React.FC = () => {
                                 {ws.organization_name}
                               </div>
                               <div className="text-[10px] text-slate-500 capitalize">
-                                {ws.is_personal ? 'Your Studio' : 'Invited Collaborator'} • {ws.role}
+                                {ws.is_personal ? 'Studio Owner' : 'Company License'} • {ws.role}
                               </div>
                             </div>
                           </div>
@@ -429,22 +427,6 @@ export const TopBar: React.FC = () => {
                     );
                   })}
                 </div>
-
-                {!hasPersonalOrganization && !isDemoMode && (
-                  <div className="px-3 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsProfileMenuOpen(false);
-                        window.dispatchEvent(new CustomEvent('apni_estate_open_create_studio'));
-                      }}
-                      className="w-full py-1.5 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Sparkles className="w-3 h-3 text-blue-600" />
-                      <span>Create My Own Studio</span>
-                    </button>
-                  </div>
-                )}
               </div>
 
               {/* Navigation Actions */}

@@ -3,7 +3,7 @@
 // Additive workflow layer for Purchase Orders, Expenses, and Financial Commitments
 // ==============================================================================
 
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, isValidUuid } from '../lib/supabase';
 import { ApprovalRequest, ApprovalEntityType, ApprovalStatus } from '../types';
 
 export interface CreateApprovalInput {
@@ -21,7 +21,7 @@ export const approvalService = {
    * Fetch all approval requests for the organization
    */
   async getApprovalRequests(organizationId?: string): Promise<ApprovalRequest[]> {
-    if (!isSupabaseConfigured) return [];
+    if (!isSupabaseConfigured || !isValidUuid(organizationId)) return [];
 
     let query = supabase
       .from('approval_requests')

@@ -133,7 +133,7 @@ export const TrialPendingScreen: React.FC<TrialPendingScreenProps> = ({
                     You already have access to {activeInvitedWorkspaces[0].organization_name}!
                   </div>
                   <div className="text-[11px] text-blue-700 mt-0.5">
-                    While your personal studio trial awaits approval, you can switch into your invited team workspace right away.
+                    While your personal studio trial awaits approval, you can switch directly into your licensed company workspace.
                   </div>
                 </div>
                 <button

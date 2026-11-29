@@ -3,7 +3,7 @@
 // Dedicated service for multi-branch creation, editing, activation, and metrics
 // ==============================================================================
 
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, isValidUuid } from '../lib/supabase';
 import { Branch, Project, Expense, StaffMember } from '../types';
 
 export interface CreateBranchInput {
@@ -35,7 +35,7 @@ export const branchService = {
    * Fetch all branches for current organization
    */
   async getBranches(organizationId?: string): Promise<Branch[]> {
-    if (!isSupabaseConfigured) return [];
+    if (!isSupabaseConfigured || !isValidUuid(organizationId)) return [];
 
     let query = supabase
       .from('branches')

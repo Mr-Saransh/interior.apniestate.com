@@ -62,7 +62,7 @@ import { photoService, UploadPhotoInput } from '../services/photoService';
 import { leadService } from '../services/leadService';
 import { taskService } from '../services/taskService';
 import { documentService } from '../services/documentService';
-import { teamService, InviteTeamMemberResult } from '../services/teamService';
+import { teamService, CreateTeamLicenseResult } from '../services/teamService';
 import { getPlanProjectLimit, getPlanDisplayName } from '../utils/teamLimits';
 import { supabase } from '../lib/supabase';
 import { vendorService } from '../services/vendorService';
@@ -232,15 +232,16 @@ interface AppContextType {
   addDocument: (input: { organizationId: string; projectId?: string; projectName?: string; title: string; category: DocumentCategory; file: File; userId?: string }) => Promise<DocumentItem>;
   deleteDocument: (id: string, storagePath?: string) => Promise<void>;
 
-  // Team Actions
-  inviteTeamMember: (memberData: {
+  // Team License Actions
+  createTeamLicense: (memberData: {
     email: string;
+    fullName: string;
     role: UserRole;
-    projectId?: string | null;
-    projectName?: string | null;
-  }) => Promise<InviteTeamMemberResult>;
-  updateMemberRole: (profileId: string, newRole: UserRole) => Promise<void>;
-  deleteTeamMember: (memberId: string, isInvite?: boolean) => Promise<void>;
+    password: string;
+    phone?: string;
+  }) => Promise<CreateTeamLicenseResult>;
+  updateMemberRole: (licenseId: string, newRole: UserRole) => Promise<void>;
+  deleteTeamMember: (licenseId: string) => Promise<void>;
   switchWorkspaceAndOpenProject: (organizationId: string, projectId?: string) => Promise<void>;
 
   // Vendor Actions
@@ -1702,55 +1703,79 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // ============================================================================
-  // TEAM ACTIONS & MULTI-WORKSPACE SWITCHING
+  // TEAM LICENSE ACTIONS & MULTI-COMPANY SWITCHING
   // ============================================================================
-  const inviteTeamMember = async (memberData: {
+  const createTeamLicense = async (memberData: {
     email: string;
+    fullName: string;
     role: UserRole;
-    projectId?: string | null;
-    projectName?: string | null;
-  }): Promise<InviteTeamMemberResult> => {
+    password: string;
+    phone?: string;
+  }): Promise<CreateTeamLicenseResult> => {
     const orgId = organization?.id || activeTenantId || '';
     const studioName = organization?.name || currentUser?.studioName || 'Your Studio';
-    const inviterName = profile?.full_name || currentUser?.fullName || 'Studio Owner';
+    const creatorName = profile?.full_name || currentUser?.fullName || 'Studio Owner';
 
-    const result = await teamService.inviteTeamMember({
+    if (isDemoAccount) {
+      const demoNewMember: StaffMember = {
+        id: `demo-lic-${Date.now()}`,
+        organization_id: orgId,
+        full_name: memberData.fullName.trim(),
+        email: memberData.email.trim().toLowerCase(),
+        role: memberData.role,
+        phone: memberData.phone?.trim() || '',
+        status: 'Active',
+        created_at: new Date().toISOString()
+      };
+      setTeamMembers((prev) => [...prev, demoNewMember]);
+      return {
+        id: demoNewMember.id,
+        email: demoNewMember.email || '',
+        fullName: demoNewMember.full_name,
+        password: memberData.password,
+        role: memberData.role,
+        studioName,
+        emailSent: false,
+        message: 'Demo license added locally (Demo Mode only).'
+      };
+    }
+
+    const result = await teamService.createTeamLicense({
       email: memberData.email,
+      fullName: memberData.fullName,
       role: memberData.role,
-      organizationId: orgId,
+      password: memberData.password,
+      phone: memberData.phone,
       studioName,
-      inviterName,
-      projectId: memberData.projectId || null,
-      projectName: memberData.projectName || null
+      creatorName
     });
 
-    // Reload authoritative team + pending invites from backend
     if (orgId) {
       const refreshed = await teamService.getTeamMembers(orgId).catch(() => []);
       if (refreshed.length > 0) {
-        setTeamMembers(isDemoAccount ? refreshed : refreshed.filter(m => !isDemoStaffItem(m)));
+        setTeamMembers(refreshed.filter((m) => !isDemoStaffItem(m)));
       }
     }
 
     return result;
   };
 
-  const updateMemberRole = async (profileId: string, newRole: UserRole): Promise<void> => {
+  const updateMemberRole = async (licenseId: string, newRole: UserRole): Promise<void> => {
     if (!isDemoAccount && isSupabaseConfigured && organization?.id) {
-      await teamService.updateMemberRole(profileId, newRole);
+      await teamService.updateMemberRole(licenseId, newRole);
     }
-    setTeamMembers(prev => prev.map(m => m.id === profileId ? { ...m, role: newRole } : m));
+    setTeamMembers((prev) => prev.map((m) => (m.id === licenseId ? { ...m, role: newRole } : m)));
   };
 
-  const deleteTeamMember = async (memberId: string, isInvite = false): Promise<void> => {
-    const target = teamMembers.find(m => m.id === memberId);
-    if (target?.role === 'owner' && !target?.is_invite) {
-      throw new Error('Primary Owner account cannot be removed.');
+  const deleteTeamMember = async (licenseId: string): Promise<void> => {
+    const target = teamMembers.find((m) => m.id === licenseId);
+    if (target?.role === 'owner') {
+      throw new Error('Primary Owner account cannot be revoked.');
     }
     if (!isDemoAccount && isSupabaseConfigured && organization?.id) {
-      await teamService.removeTeamMemberOrInvite(memberId, Boolean(isInvite || target?.is_invite));
+      await teamService.revokeTeamLicense(licenseId);
     }
-    setTeamMembers(prev => prev.filter(m => m.id !== memberId));
+    setTeamMembers((prev) => prev.filter((m) => m.id !== licenseId));
   };
 
   const switchWorkspaceAndOpenProject = async (organizationId: string, projectId?: string): Promise<void> => {
@@ -3234,7 +3259,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteTask,
         addDocument,
         deleteDocument,
-        inviteTeamMember,
+        createTeamLicense,
         updateMemberRole,
         deleteTeamMember,
         switchWorkspaceAndOpenProject,

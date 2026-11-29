@@ -4,8 +4,7 @@ import {
   getOtpSecret,
   signOtpToken,
   getSmtpConfig,
-  getSupabaseAdmin,
-  findAuthUserByEmail
+  callSupabaseRpc
 } from '../_lib/serverHelpers.js';
 
 export default async function handler(req, res) {
@@ -15,26 +14,21 @@ export default async function handler(req, res) {
 
   try {
     const body = parseBody(req);
-    const { email, type = 'signin' } = body;
+    const { email, type = 'signup' } = body;
     const cleanEmail = (email || '').toLowerCase().trim();
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
       return res.status(400).json({ error: 'Valid email address is required.' });
     }
 
-    const supabaseAdmin = getSupabaseAdmin();
-    if (supabaseAdmin) {
-      const existingUser = await findAuthUserByEmail(supabaseAdmin, cleanEmail);
-      if (type === 'signin' && !existingUser) {
-        return res.status(404).json({
-          error: 'No account found with this email. Please create an account first.'
-        });
-      }
-      if (type === 'signup' && existingUser) {
+    if (type === 'signup') {
+      const checkRes = await callSupabaseRpc('app_check_email_available', { p_email: cleanEmail });
+      if (checkRes.ok && checkRes.data?.exists) {
         return res.status(409).json({
-          error: 'An account with this email already exists. Please switch to Sign In.'
+          error: 'An owner account with this email already exists. Please switch to Sign In.'
         });
       }
+      // If schema is not installed yet (PGRST205), still send OTP and let complete-signup surface clear SQL instruction
     }
 
     const { smtpUser, transporter } = getSmtpConfig();
@@ -49,9 +43,7 @@ export default async function handler(req, res) {
     const expiresAt = Date.now() + 10 * 60 * 1000;
     const token = signOtpToken(cleanEmail, otp, expiresAt, otpSecret);
 
-    const subject = type === 'signup'
-      ? 'Your Apni Estate Interiors Verification Code'
-      : 'Your Apni Estate Interiors Login Code';
+    const subject = 'Your Apni Estate Interiors Verification Code';
 
     const htmlContent = `
       <!DOCTYPE html>
@@ -72,8 +64,8 @@ export default async function handler(req, res) {
       <body>
         <div class="card">
           <div class="logo">APNI ESTATE INTERIORS</div>
-          <h1>${type === 'signup' ? 'Verify Your Email Address' : 'Sign in to Your Workspace'}</h1>
-          <p>Use the 6-digit verification code below to ${type === 'signup' ? 'complete your registration' : 'securely sign in to your interior studio account'}.</p>
+          <h1>Verify Your Email Address</h1>
+          <p>Use the 6-digit verification code below to complete your studio owner registration.</p>
           <div class="code-box">
             <div class="code">${otp}</div>
           </div>

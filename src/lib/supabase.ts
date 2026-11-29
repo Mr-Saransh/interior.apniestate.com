@@ -1,9 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
 
 // Standard Vite or Next.js environment access
-const supabaseUrl = 
-  import.meta.env.VITE_SUPABASE_URL || 
-  import.meta.env.NEXT_PUBLIC_SUPABASE_URL || 
+const supabaseUrl =
+  import.meta.env.VITE_SUPABASE_URL ||
+  import.meta.env.NEXT_PUBLIC_SUPABASE_URL ||
   '';
 
 const supabaseKey =
@@ -11,6 +11,33 @@ const supabaseKey =
   import.meta.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
   import.meta.env.VITE_SUPABASE_ANON_KEY ||
   '';
+
+export const APP_SESSION_STORAGE_KEY = 'apni_estate_app_session_token';
+
+export function getAppSessionToken(): string {
+  try {
+    return localStorage.getItem(APP_SESSION_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setAppSessionToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(APP_SESSION_STORAGE_KEY, token);
+    } else {
+      localStorage.removeItem(APP_SESSION_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isValidUuid(id?: string | null): boolean {
+  if (!id || typeof id !== 'string') return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id.trim());
+}
 
 export const isSupabaseUrlConfigured = Boolean(
   supabaseUrl &&
@@ -41,20 +68,20 @@ export const getSupabaseConfigStatus = (): string => {
   return 'configured';
 };
 
-// Safe diagnostic logging (boolean flags only - NO credentials, keys, or tokens leaked)
-if (!isSupabaseConfigured) {
-  console.info(
-    '%c[Apni Estate Interiors]%c Supabase configuration diagnostic:',
-    'color: #2554e0; font-weight: bold;',
-    'color: #64748b;',
-    {
-      'Supabase URL configured': isSupabaseUrlConfigured,
-      'Supabase public key configured': isSupabaseKeyConfigured
-    }
-  );
-}
+// Custom fetch injects x-apni-session header so Postgres RLS & RPCs authenticate
+// both license holders and studio owners cleanly across browsers and devices.
+const sessionAwareFetch: typeof fetch = (input, init) => {
+  const token = getAppSessionToken();
+  const headers = new Headers(init?.headers || {});
+  if (token) {
+    headers.set('x-apni-session', token);
+  }
+  return fetch(input, {
+    ...init,
+    headers
+  });
+};
 
-// Create Supabase client (with placeholder fallback to prevent runtime crashes when unconfigured)
 export const supabase = createClient(
   supabaseUrl || 'https://placeholder.supabase.co',
   supabaseKey || 'placeholder-anon-key',
@@ -63,6 +90,9 @@ export const supabase = createClient(
       persistSession: true,
       autoRefreshToken: true,
       detectSessionInUrl: true,
+    },
+    global: {
+      fetch: sessionAwareFetch,
     },
   }
 );

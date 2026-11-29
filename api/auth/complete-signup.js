@@ -2,8 +2,7 @@ import {
   parseBody,
   getOtpSecret,
   verifyOtpToken,
-  getSupabaseAdmin,
-  findAuthUserByEmail
+  callSupabaseRpc
 } from '../_lib/serverHelpers.js';
 
 export default async function handler(req, res) {
@@ -28,77 +27,34 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: verification.error });
     }
 
-    const supabaseAdmin = getSupabaseAdmin();
-    if (!supabaseAdmin) {
-      // Fallback: OTP is verified on server; frontend proceeds with standard Supabase Auth signUp
-      return res.status(200).json({
-        success: true,
-        verified: true,
-        mode: 'client_supabase'
-      });
-    }
-
-    // 2. Prevent duplicate accounts
-    const existing = await findAuthUserByEmail(supabaseAdmin, cleanEmail);
-    if (existing) {
-      return res.status(409).json({
-        error: 'An account with this email already exists. Please sign in instead.'
-      });
-    }
-
-    // 3. Create confirmed Supabase Auth user
-    const defaultName = cleanEmail.split('@')[0];
-    const { data: created, error: createError } = await supabaseAdmin.auth.admin.createUser({
-      email: cleanEmail,
-      password,
-      email_confirm: true,
-      user_metadata: {
-        full_name: defaultName
-      }
+    // 2. Register verified owner directly in Supabase Postgres via RPC (uses publishable key; zero service-role key needed)
+    const rpcRes = await callSupabaseRpc('app_register_owner', {
+      p_email: cleanEmail,
+      p_password: password
     });
 
-    if (createError || !created?.user) {
-      return res.status(400).json({
-        error: createError?.message || 'Could not create account in authentication service.'
-      });
-    }
-
-    const userId = created.user.id;
-
-    // 4. Create starter profile & check if email has pending team invitations
-    let hasPendingInvitations = false;
-    let invitedStudioName = null;
-
-    try {
-      await supabaseAdmin.from('profiles').upsert({
-        id: userId,
-        email: cleanEmail,
-        full_name: defaultName,
-        role: 'member',
-        account_status: 'pending_profile'
-      });
-
-      const { data: invites } = await supabaseAdmin
-        .from('team_invitations')
-        .select('*')
-        .ilike('email', cleanEmail)
-        .eq('status', 'pending');
-
-      if (invites && invites.length > 0) {
-        hasPendingInvitations = true;
-        invitedStudioName = invites[0].organization_name;
+    if (!rpcRes.ok || !rpcRes.data?.session_token) {
+      if (rpcRes.code === 'PGRST205' || /PGRST205|schema cache/i.test(rpcRes.error || '')) {
+        return res.status(503).json({
+          code: 'PGRST205',
+          error: 'Database schema is not installed on Supabase yet. Please paste & run supabase/COMPLETE_SETUP.sql in your Supabase SQL Editor first.'
+        });
       }
-    } catch (dbErr) {
-      console.warn('[CompleteSignup] Profile/Invitation pre-sync notice:', dbErr?.message);
+      const status = /already exists/i.test(rpcRes.error || '') ? 409 : (rpcRes.status || 400);
+      return res.status(status).json({
+        error: rpcRes.error || 'Could not create owner account.'
+      });
     }
 
     return res.status(200).json({
       success: true,
       verified: true,
-      mode: 'supabase_admin',
-      userId,
-      hasPendingInvitations,
-      invitedStudioName
+      sessionToken: rpcRes.data.session_token,
+      user: {
+        id: rpcRes.data.user_id,
+        email: rpcRes.data.email,
+        accountStatus: rpcRes.data.account_status || 'pending_profile'
+      }
     });
   } catch (err) {
     console.error('[CompleteSignup] Error:', err);

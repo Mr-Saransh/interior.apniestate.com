@@ -1,9 +1,8 @@
 // ==============================================================================
-// APNI ESTATE INTERIORS - SUBSCRIPTION PLAN LIMITS (TEAM & PROJECTS)
-// Enforces plan entitlements consistently across UI, API, and Supabase RPCs:
-// - Cheapest (Standard / Basic / Trial): max 2 team accounts, max 1 project
-// - Middle (Professional): max 3 team accounts, max 3 projects
-// - Most Expensive (Prime / Enterprise): max 5 team accounts, unlimited projects
+// APNI ESTATE INTERIORS - SUBSCRIPTION PLAN LIMITS (LICENSES & PROJECTS)
+// - Standard / Trial (Cheapest): max 2 team licenses, max 2 projects
+// - Professional (Middle): max 3 team licenses, max 5 projects
+// - Prime / Enterprise (Most Expensive): max 5 team licenses, unlimited projects
 // ==============================================================================
 
 export const SUBSCRIPTION_TEAM_LIMITS: Record<string, number> = {
@@ -21,15 +20,15 @@ export const SUBSCRIPTION_TEAM_LIMITS: Record<string, number> = {
 };
 
 export const SUBSCRIPTION_PROJECT_LIMITS: Record<string, number | null> = {
-  standard: 1,
-  basic: 1,
-  starter: 1,
-  trial: 1,
-  active_trial: 1,
-  pending_approval: 1,
-  professional: 3,
-  studio: 3,
-  pro: 3,
+  standard: 2,
+  basic: 2,
+  starter: 2,
+  trial: 2,
+  active_trial: 2,
+  pending_approval: 2,
+  professional: 5,
+  studio: 5,
+  pro: 5,
   prime: null,
   enterprise: null
 };
@@ -44,7 +43,7 @@ export function getPlanProjectLimit(plan?: string | null): number | null {
   if (normalized in SUBSCRIPTION_PROJECT_LIMITS) {
     return SUBSCRIPTION_PROJECT_LIMITS[normalized];
   }
-  return 1;
+  return 2;
 }
 
 export function getPlanDisplayName(plan?: string | null): string {
@@ -78,5 +77,27 @@ export function getNextPlanUpgrade(
   if (normalized === 'professional' || normalized === 'studio' || normalized === 'pro') {
     return { nextPlan: 'Prime', nextLimit: 5, nextProjectLimit: 'Unlimited' };
   }
-  return { nextPlan: 'Professional', nextLimit: 3, nextProjectLimit: '3' };
+  return { nextPlan: 'Professional', nextLimit: 3, nextProjectLimit: '5' };
+}
+
+/**
+ * Generates a secure 8-character password with uppercase, lowercase, and numbers
+ */
+export function generate8CharPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const all = upper + lower + digits;
+
+  const chars = [
+    upper[Math.floor(Math.random() * upper.length)],
+    lower[Math.floor(Math.random() * lower.length)],
+    digits[Math.floor(Math.random() * digits.length)]
+  ];
+
+  for (let i = 0; i < 5; i++) {
+    chars.push(all[Math.floor(Math.random() * all.length)]);
+  }
+
+  return chars.sort(() => Math.random() - 0.5).join('');
 }

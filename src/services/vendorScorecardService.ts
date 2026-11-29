@@ -1,4 +1,4 @@
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, getAppSessionToken } from '../lib/supabase';
 
 export interface VendorScorecard {
   vendor_id: string;
@@ -16,7 +16,7 @@ export interface VendorScorecard {
 
 export const vendorScorecardService = {
   async getScorecards(): Promise<VendorScorecard[]> {
-    if (!isSupabaseConfigured) return [];
+    if (!isSupabaseConfigured || !getAppSessionToken()) return [];
     try {
       const { data, error } = await supabase.rpc('get_vendor_scorecards');
       if (error) {

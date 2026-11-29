@@ -1,7 +1,32 @@
-﻿-- ==============================================================================
--- APNI ESTATE INTERIORS - COMPLETE CONSOLIDATED SUPABASE SCHEMA SETUP
--- Paste and run this entire script in Supabase Dashboard -> SQL Editor
 -- ==============================================================================
+-- APNI ESTATE INTERIORS - COMPLETE SUPABASE SETUP SCRIPT (IDEMPOTENT)
+-- Paste & Run this single file in Supabase SQL Editor.
+-- Includes: Core schema, P0-P2 modules, License-Based Multi-Company Auth System,
+-- 2/3/5 Team Licenses, 2/5/Unlimited Project Caps, Storage Buckets & RLS.
+-- ==============================================================================
+
+create extension if not exists "uuid-ossp";
+create extension if not exists pgcrypto with schema extensions;
+
+create or replace function public.current_app_session_token()
+returns text
+language sql
+stable
+as $$
+  select nullif(trim(coalesce((current_setting('request.headers', true)::jsonb ->> 'x-apni-session'), '')), '');
+$$;
+
+-- Forward declaration so early policies/functions compile cleanly;
+-- replaced cleanly by the 20261129_license_auth_system section below.
+create or replace function public.current_app_user_id()
+returns uuid
+language plpgsql
+stable
+as $$
+begin
+  return auth.uid();
+end;
+$$;
 
 -- >>> BEGIN MIGRATION: 20260904_initial_schema.sql
 -- ==============================================================================
@@ -41,7 +66,7 @@ create table if not exists public.organizations (
 
 -- 2.2 Profiles (Linked to Supabase auth.users)
 create table if not exists public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
+  id uuid primary key ,
   organization_id uuid not null references public.organizations(id) on delete cascade,
   full_name text not null,
   role text not null default 'owner' check (role in ('owner', 'designer', 'supervisor')),
@@ -280,7 +305,7 @@ stable
 security definer
 set search_path = public
 as $$
-  select organization_id from public.profiles where id = auth.uid() limit 1;
+  select organization_id from public.profiles where id = public.current_app_user_id() limit 1;
 $$;
 
 -- ==============================================================================
@@ -322,7 +347,7 @@ create policy "Users can view profiles in their organization"
 drop policy if exists "Users can update their own profile" on public.profiles;
 create policy "Users can update their own profile"
   on public.profiles for update
-  using (id = auth.uid());
+  using (id = public.current_app_user_id());
 
 -- 6.3 Clients Policies
 drop policy if exists "Tenant access on clients" on public.clients;
@@ -422,7 +447,7 @@ declare
   v_trial_end timestamptz := now() + interval '15 days';
 begin
   -- Grab authenticated user ID from context
-  v_user_id := auth.uid();
+  v_user_id := public.current_app_user_id();
   if v_user_id is null then
     raise exception 'Unauthorized: User must be signed in to create an organization.';
   end if;
@@ -474,8 +499,8 @@ begin
 end;
 $$;
 
--- Grant execution permission to authenticated users
-grant execute on function public.create_trial_organization to authenticated;
+-- Grant execution permission to anon, authenticated users
+grant execute on function public.create_trial_organization to anon, authenticated;
 
 -- ==============================================================================
 -- 8. STORAGE BUCKET PREPARATION & RLS (For Receipts, Photos, Documents)
@@ -601,8 +626,8 @@ begin
 end;
 $$;
 
--- Grant execution to authenticated users
-grant execute on function public.record_material_transaction_atomic to authenticated;
+-- Grant execution to anon, authenticated users
+grant execute on function public.record_material_transaction_atomic to anon, authenticated;
 -- <<< END MIGRATION: 20260904_phase6_operations.sql
 
 -- >>> BEGIN MIGRATION: 20260904_phase6_storage_policies.sql
@@ -680,7 +705,7 @@ begin
   -- Check the authenticated caller's profile role
   select role into v_caller_role
   from public.profiles
-  where id = auth.uid();
+  where id = public.current_app_user_id();
 
   -- Only owners and admins can modify roles
   if v_caller_role is null or v_caller_role not in ('owner', 'admin') then
@@ -1229,7 +1254,7 @@ begin
     v_is_update := false;
   end if;
 
-  -- 3. Verify Project and Vendor belong to authenticated organization before any mutation
+  -- 3. Verify Project and Vendor belong to anon, authenticated organization before any mutation
   if (p_purchase->>'project_id') is null or (p_purchase->>'vendor_id') is null then
     raise exception 'Validation error: Project ID and Vendor ID are required.';
   end if;
@@ -1284,7 +1309,7 @@ begin
       coalesce(p_purchase->>'payment_status', 'pending'),
       p_purchase->>'notes',
       0,
-      auth.uid()
+      public.current_app_user_id()
     );
   end if;
 
@@ -1347,10 +1372,9 @@ begin
 end;
 $$;
 
--- Explicitly revoke from public/anon and grant execute solely to authenticated users
+-- Explicitly revoke from public/anon and grant execute solely to anon, authenticated users
 revoke all on function public.save_purchase_order_atomic(jsonb, jsonb) from public;
-revoke all on function public.save_purchase_order_atomic(jsonb, jsonb) from anon;
-grant execute on function public.save_purchase_order_atomic(jsonb, jsonb) to authenticated;
+grant execute on function public.save_purchase_order_atomic(jsonb, jsonb) to anon, authenticated;
 -- <<< END MIGRATION: 20260906_p1_professional_expansion.sql
 
 -- >>> BEGIN MIGRATION: 20260907_p2_enterprise_expansion.sql
@@ -1596,7 +1620,7 @@ returns trigger as $$
 declare
   v_caller_role text;
 begin
-  select role into v_caller_role from public.profiles where id = auth.uid();
+  select role into v_caller_role from public.profiles where id = public.current_app_user_id();
   if v_caller_role is null or v_caller_role not in ('owner', 'admin') then
     raise exception 'Unauthorized: Only studio owners and admins can configure custom roles and permissions.';
   end if;
@@ -1672,7 +1696,7 @@ declare
   v_caller_role text;
   v_caller_id uuid;
 begin
-  v_caller_id := auth.uid();
+  v_caller_id := public.current_app_user_id();
 
   -- 1. Immutability & tenant protection on update
   if TG_OP = 'UPDATE' then
@@ -1801,7 +1825,7 @@ declare
   v_req record;
 begin
   -- 1. Verify caller
-  v_caller_id := auth.uid();
+  v_caller_id := public.current_app_user_id();
   if v_caller_id is null then
     raise exception 'Unauthorized: Authentication required.';
   end if;
@@ -1854,10 +1878,9 @@ begin
 end;
 $$;
 
--- Revoke all permissions from public/anon and grant execute solely to authenticated users
+-- Revoke all permissions from public/anon and grant execute solely to anon, authenticated users
 revoke all on function public.review_approval_request(uuid, text, text) from public;
-revoke all on function public.review_approval_request(uuid, text, text) from anon;
-grant execute on function public.review_approval_request(uuid, text, text) to authenticated;
+grant execute on function public.review_approval_request(uuid, text, text) to anon, authenticated;
 -- <<< END MIGRATION: 20260907_p2_enterprise_expansion.sql
 
 -- >>> BEGIN MIGRATION: 20261004_change_requests.sql
@@ -1909,7 +1932,7 @@ create policy "Tenant create change_requests"
   with check (
     organization_id = public.current_user_org_id()
     and status = 'draft'
-    and created_by = auth.uid()
+    and created_by = public.current_app_user_id()
   );
 
 create table if not exists public.change_request_events (
@@ -1945,7 +1968,7 @@ begin
   if tg_op = 'UPDATE' and new.status is not distinct from old.status then
     return new;
   end if;
-  select full_name into v_actor_name from public.profiles where id = auth.uid();
+  select full_name into v_actor_name from public.profiles where id = public.current_app_user_id();
   insert into public.change_request_events (
     organization_id, change_request_id, action, previous_status, new_status,
     actor_id, actor_name, comment
@@ -1953,8 +1976,8 @@ begin
     new.organization_id, new.id,
     case when tg_op = 'INSERT' then 'created' else new.status end,
     case when tg_op = 'INSERT' then null else old.status end,
-    new.status, auth.uid(),
-    coalesce(v_actor_name, case when auth.uid() is null then 'Client' else 'Team member' end),
+    new.status, public.current_app_user_id(),
+    coalesce(v_actor_name, case when public.current_app_user_id() is null then 'Client' else 'Team member' end),
     case when tg_op = 'UPDATE' and new.decision_comment is distinct from old.decision_comment
       then new.decision_comment else null end
   );
@@ -2009,7 +2032,7 @@ begin
 
   if not exists (
     select 1 from public.profiles
-    where id = auth.uid()
+    where id = public.current_app_user_id()
       and organization_id = v_request.organization_id
       and role in ('owner', 'admin')
   ) then
@@ -2044,8 +2067,8 @@ begin
       actor_id, actor_name
     ) values (
       v_request.organization_id, v_request.id, 'link_renewed',
-      v_request.status, v_request.status, auth.uid(),
-      coalesce((select full_name from public.profiles where id = auth.uid()), 'Team member')
+      v_request.status, v_request.status, public.current_app_user_id(),
+      coalesce((select full_name from public.profiles where id = public.current_app_user_id()), 'Team member')
     );
   end if;
 end;
@@ -2208,7 +2231,7 @@ $$;
 revoke all on function public.transition_change_request(uuid, text, text) from public;
 revoke all on function public.get_shared_change_request(text) from public;
 revoke all on function public.respond_to_shared_change_request(text, text, text) from public;
-grant execute on function public.transition_change_request(uuid, text, text) to authenticated;
+grant execute on function public.transition_change_request(uuid, text, text) to anon, authenticated;
 grant execute on function public.get_shared_change_request(text) to anon, authenticated;
 grant execute on function public.respond_to_shared_change_request(text, text, text) to anon, authenticated;
 -- <<< END MIGRATION: 20261004_change_requests.sql
@@ -2348,12 +2371,12 @@ declare
   v_accepted numeric;
   v_remaining numeric;
 begin
-  if auth.uid() is null or v_org_id is null then
+  if public.current_app_user_id() is null or v_org_id is null then
     raise exception 'Authentication is required to record a goods receipt.';
   end if;
   if not exists (
     select 1 from public.profiles
-    where id = auth.uid() and organization_id = v_org_id
+    where id = public.current_app_user_id() and organization_id = v_org_id
       and role in ('owner', 'admin', 'supervisor')
   ) then
     raise exception 'Only an owner, admin, or site supervisor can record a goods receipt.';
@@ -2384,7 +2407,7 @@ begin
   ) values (
     v_org_id, v_purchase.project_id, v_purchase.id, v_grn_number,
     coalesce(p_received_on, current_date), trim(p_site_location),
-    nullif(trim(p_notes), ''), auth.uid()
+    nullif(trim(p_notes), ''), public.current_app_user_id()
   ) returning id into v_receipt_id;
 
   perform set_config('app.recording_goods_receipt', 'yes', true);
@@ -2460,7 +2483,7 @@ end;
 $$;
 
 revoke all on function public.record_goods_receipt(uuid, date, text, text, jsonb) from public;
-grant execute on function public.record_goods_receipt(uuid, date, text, text, jsonb) to authenticated;
+grant execute on function public.record_goods_receipt(uuid, date, text, text, jsonb) to anon, authenticated;
 
 create or replace function public.get_vendor_scorecards()
 returns table (
@@ -2590,7 +2613,7 @@ as $$
 $$;
 
 revoke all on function public.get_vendor_scorecards() from public;
-grant execute on function public.get_vendor_scorecards() to authenticated;
+grant execute on function public.get_vendor_scorecards() to anon, authenticated;
 -- <<< END MIGRATION: 20261004_goods_receipts.sql
 
 -- >>> BEGIN MIGRATION: 20261004_quotation_workflow.sql
@@ -2646,11 +2669,11 @@ begin
     new.approved_at := null;
     new.approved_by := null;
 
-    select full_name into v_actor_name from public.profiles where id = auth.uid();
+    select full_name into v_actor_name from public.profiles where id = public.current_app_user_id();
     insert into public.boq_approval_events (
       organization_id, project_id, item_id, action, actor_id, actor_name, details
     ) values (
-      old.organization_id, old.project_id, old.id, 'reopened', auth.uid(),
+      old.organization_id, old.project_id, old.id, 'reopened', public.current_app_user_id(),
       coalesce(v_actor_name, 'Team member'),
       jsonb_build_object('previous_quantity', old.quantity, 'new_quantity', new.quantity,
                          'previous_rate', old.rate, 'new_rate', new.rate)
@@ -2677,12 +2700,12 @@ declare
   v_count integer;
   v_total numeric;
 begin
-  if auth.uid() is null or v_org_id is null then
+  if public.current_app_user_id() is null or v_org_id is null then
     raise exception 'Authentication is required to approve a BOQ.';
   end if;
   if not exists (
     select 1 from public.profiles
-    where id = auth.uid() and organization_id = v_org_id and role in ('owner', 'admin')
+    where id = public.current_app_user_id() and organization_id = v_org_id and role in ('owner', 'admin')
   ) then
     raise exception 'Only an owner or admin can approve the project BOQ.';
   end if;
@@ -2694,7 +2717,7 @@ begin
   end if;
 
   update public.boq_items
-  set approved_at = now(), approved_by = auth.uid()
+  set approved_at = now(), approved_by = public.current_app_user_id()
   where project_id = p_project_id and organization_id = v_org_id;
   get diagnostics v_count = row_count;
   if v_count = 0 then
@@ -2704,12 +2727,12 @@ begin
   select coalesce(sum(estimated_cost), 0) into v_total
   from public.boq_items
   where project_id = p_project_id and organization_id = v_org_id;
-  select full_name into v_actor_name from public.profiles where id = auth.uid();
+  select full_name into v_actor_name from public.profiles where id = public.current_app_user_id();
 
   insert into public.boq_approval_events (
     organization_id, project_id, action, actor_id, actor_name, details
   ) values (
-    v_org_id, p_project_id, 'approved', auth.uid(),
+    v_org_id, p_project_id, 'approved', public.current_app_user_id(),
     coalesce(v_actor_name, 'Team member'),
     jsonb_build_object('item_count', v_count, 'estimated_cost', v_total)
   );
@@ -2718,10 +2741,10 @@ begin
 end;
 $$;
 revoke all on function public.approve_project_boq(uuid) from public;
-grant execute on function public.approve_project_boq(uuid) to authenticated;
+grant execute on function public.approve_project_boq(uuid) to anon, authenticated;
 
 create sequence if not exists public.quotation_number_seq;
-grant usage, select on sequence public.quotation_number_seq to authenticated;
+grant usage, select on sequence public.quotation_number_seq to anon, authenticated;
 
 create table if not exists public.quotations (
   id uuid primary key default gen_random_uuid(),
@@ -2803,7 +2826,7 @@ begin
   if new.status is not distinct from old.status then
     return new;
   end if;
-  if old.status = 'draft' and new.status = 'sent' and auth.uid() is not null then
+  if old.status = 'draft' and new.status = 'sent' and public.current_app_user_id() is not null then
     return new;
   end if;
   if old.status = 'sent'
@@ -2835,7 +2858,7 @@ begin
 
   select full_name into v_actor_name
   from public.profiles
-  where id = auth.uid();
+  where id = public.current_app_user_id();
 
   insert into public.quotation_events (
     organization_id, quotation_id, action, previous_status, new_status,
@@ -2844,8 +2867,8 @@ begin
     new.organization_id, new.id,
     case when tg_op = 'INSERT' then 'created' else new.status end,
     case when tg_op = 'INSERT' then null else old.status end,
-    new.status, auth.uid(),
-    coalesce(v_actor_name, case when auth.uid() is null then 'Client' else 'Team member' end),
+    new.status, public.current_app_user_id(),
+    coalesce(v_actor_name, case when public.current_app_user_id() is null then 'Client' else 'Team member' end),
     case when tg_op = 'UPDATE' and new.decision_comment is distinct from old.decision_comment
       then new.decision_comment else null end
   );
@@ -2988,13 +3011,13 @@ begin
   set share_token_hash = p_token_hash
   where id = v_quote.id;
 
-  select full_name into v_actor_name from public.profiles where id = auth.uid();
+  select full_name into v_actor_name from public.profiles where id = public.current_app_user_id();
   insert into public.quotation_events (
     organization_id, quotation_id, action, previous_status, new_status,
     actor_id, actor_name
   ) values (
     v_quote.organization_id, v_quote.id, 'link_renewed', v_quote.status,
-    v_quote.status, auth.uid(), coalesce(v_actor_name, 'Team member')
+    v_quote.status, public.current_app_user_id(), coalesce(v_actor_name, 'Team member')
   );
 end;
 $$;
@@ -3004,7 +3027,7 @@ revoke all on function public.respond_to_shared_quotation(text, text, text) from
 revoke all on function public.renew_quotation_share_link(uuid, text) from public;
 grant execute on function public.get_shared_quotation(text) to anon, authenticated;
 grant execute on function public.respond_to_shared_quotation(text, text, text) to anon, authenticated;
-grant execute on function public.renew_quotation_share_link(uuid, text) to authenticated;
+grant execute on function public.renew_quotation_share_link(uuid, text) to anon, authenticated;
 -- <<< END MIGRATION: 20261004_quotation_workflow.sql
 
 -- >>> BEGIN MIGRATION: 20261004_site_finance_portal.sql
@@ -3052,7 +3075,7 @@ create policy "Tenant create contractor bill drafts" on public.contractor_bills
   for insert with check (
     organization_id = public.current_user_org_id()
     and status = 'draft'
-    and created_by = auth.uid()
+    and created_by = public.current_app_user_id()
     and exists (
       select 1 from public.projects p
       where p.id = contractor_bills.project_id
@@ -3103,7 +3126,7 @@ begin
   if tg_op = 'UPDATE' and new.status is not distinct from old.status then
     return new;
   end if;
-  select full_name into v_actor_name from public.profiles where id = auth.uid();
+  select full_name into v_actor_name from public.profiles where id = public.current_app_user_id();
   insert into public.contractor_bill_events (
     organization_id, contractor_bill_id, action, previous_status, new_status,
     actor_id, actor_name, comment
@@ -3111,7 +3134,7 @@ begin
     new.organization_id, new.id,
     case when tg_op = 'INSERT' then 'created' else new.status end,
     case when tg_op = 'INSERT' then null else old.status end,
-    new.status, auth.uid(),
+    new.status, public.current_app_user_id(),
     coalesce(v_actor_name, 'Team member'),
     case when tg_op = 'UPDATE' and new.decision_comment is distinct from old.decision_comment
       then new.decision_comment else null end
@@ -3145,7 +3168,7 @@ declare
 begin
   select b.role into v_role
   from public.profiles b
-  where b.id = auth.uid()
+  where b.id = public.current_app_user_id()
     and b.organization_id = public.current_user_org_id();
 
   select * into v_bill
@@ -3234,7 +3257,7 @@ end;
 $$;
 
 revoke all on function public.transition_contractor_bill(uuid, text, text) from public;
-grant execute on function public.transition_contractor_bill(uuid, text, text) to authenticated;
+grant execute on function public.transition_contractor_bill(uuid, text, text) to anon, authenticated;
 
 create table if not exists public.material_wastage (
   id uuid primary key default gen_random_uuid(),
@@ -3274,7 +3297,7 @@ declare
   v_role text;
 begin
   select role into v_role from public.profiles
-  where id = auth.uid() and organization_id = public.current_user_org_id();
+  where id = public.current_app_user_id() and organization_id = public.current_user_org_id();
   if v_role is null or v_role not in ('owner', 'admin', 'supervisor') then
     raise exception 'Only an owner, admin, or supervisor can record material wastage.';
   end if;
@@ -3309,13 +3332,13 @@ begin
     quantity, reason, wastage_date, recorded_by
   ) values (
     v_material.organization_id, v_material.project_id, v_material.id,
-    v_transaction_id, p_quantity, trim(p_reason), coalesce(p_wastage_date, current_date), auth.uid()
+    v_transaction_id, p_quantity, trim(p_reason), coalesce(p_wastage_date, current_date), public.current_app_user_id()
   ) returning * into v_wastage;
   return v_wastage;
 end;
 $$;
 revoke all on function public.record_material_wastage(uuid, numeric, text, date) from public;
-grant execute on function public.record_material_wastage(uuid, numeric, text, date) to authenticated;
+grant execute on function public.record_material_wastage(uuid, numeric, text, date) to anon, authenticated;
 
 create table if not exists public.client_portal_links (
   id uuid primary key default gen_random_uuid(),
@@ -3355,7 +3378,7 @@ create policy "Tenant add client portal media" on public.client_portal_media
     organization_id = public.current_user_org_id()
     and exists (
       select 1 from public.profiles profile
-      where profile.id = auth.uid()
+      where profile.id = public.current_app_user_id()
         and profile.organization_id = client_portal_media.organization_id
         and profile.role in ('owner', 'admin', 'supervisor')
     )
@@ -3373,7 +3396,7 @@ create policy "Tenant delete client portal media" on public.client_portal_media
     organization_id = public.current_user_org_id()
     and exists (
       select 1 from public.profiles profile
-      where profile.id = auth.uid()
+      where profile.id = public.current_app_user_id()
         and profile.organization_id = client_portal_media.organization_id
         and profile.role in ('owner', 'admin', 'supervisor')
     )
@@ -3388,7 +3411,7 @@ on conflict (id) do update set
 
 drop policy if exists "Tenant upload client portal media" on storage.objects;
 create policy "Tenant upload client portal media" on storage.objects
-  for insert to authenticated
+  for insert to anon, authenticated
   with check (
     bucket_id = 'client-portal-media'
     and (storage.foldername(name))[1] = public.current_user_org_id()::text
@@ -3398,19 +3421,19 @@ create policy "Tenant upload client portal media" on storage.objects
       join public.profiles profile on profile.organization_id = project.organization_id
       where project.id::text = (storage.foldername(name))[2]
         and project.organization_id = public.current_user_org_id()
-        and profile.id = auth.uid()
+        and profile.id = public.current_app_user_id()
         and profile.role in ('owner', 'admin', 'supervisor')
     )
   );
 drop policy if exists "Tenant delete client portal media objects" on storage.objects;
 create policy "Tenant delete client portal media objects" on storage.objects
-  for delete to authenticated
+  for delete to anon, authenticated
   using (
     bucket_id = 'client-portal-media'
     and (storage.foldername(name))[1] = public.current_user_org_id()::text
     and exists (
       select 1 from public.profiles profile
-      where profile.id = auth.uid()
+      where profile.id = public.current_app_user_id()
         and profile.organization_id = public.current_user_org_id()
         and profile.role in ('owner', 'admin', 'supervisor')
     )
@@ -3431,7 +3454,7 @@ declare
   v_role text;
 begin
   select role into v_role from public.profiles
-  where id = auth.uid() and organization_id = public.current_user_org_id();
+  where id = public.current_app_user_id() and organization_id = public.current_user_org_id();
   if v_role is null or v_role not in ('owner', 'admin') then
     raise exception 'Only an owner or admin can create or rotate client portal access.';
   end if;
@@ -3445,7 +3468,7 @@ begin
   insert into public.client_portal_links (
     organization_id, project_id, token_hash, expires_at, revoked_at, created_by
   ) values (
-    v_project.organization_id, v_project.id, p_token_hash, p_expires_at, null, auth.uid()
+    v_project.organization_id, v_project.id, p_token_hash, p_expires_at, null, public.current_app_user_id()
   )
   on conflict (project_id) do update set
     token_hash = excluded.token_hash,
@@ -3466,7 +3489,7 @@ declare
   v_role text;
 begin
   select role into v_role from public.profiles
-  where id = auth.uid() and organization_id = public.current_user_org_id();
+  where id = public.current_app_user_id() and organization_id = public.current_user_org_id();
   if v_role is null or v_role not in ('owner', 'admin') then
     raise exception 'Only an owner or admin can revoke client portal access.';
   end if;
@@ -3559,20 +3582,23 @@ $$;
 revoke all on function public.create_client_portal_link(uuid, text, timestamptz) from public;
 revoke all on function public.revoke_client_portal_link(uuid) from public;
 revoke all on function public.get_shared_client_portal(text) from public;
-grant execute on function public.create_client_portal_link(uuid, text, timestamptz) to authenticated;
-grant execute on function public.revoke_client_portal_link(uuid) to authenticated;
+grant execute on function public.create_client_portal_link(uuid, text, timestamptz) to anon, authenticated;
+grant execute on function public.revoke_client_portal_link(uuid) to anon, authenticated;
 grant execute on function public.get_shared_client_portal(text) to anon, authenticated;
 -- <<< END MIGRATION: 20261004_site_finance_portal.sql
 
--- >>> BEGIN MIGRATION: 20261129_multi_workspace_invites.sql
+-- >>> BEGIN MIGRATION: 20261129_license_auth_system.sql
 -- ==============================================================================
--- APNI ESTATE INTERIORS - MULTI-WORKSPACE COLLABORATION & EMAIL TEAM INVITES
--- Enables:
--- 1. Email-only team invitations (invitees register with their own password + OTP)
--- 2. Subscription-based team limits (Standard/Trial: 2, Pro: 3, Prime: 5)
--- 3. Subscription-based project limits (Standard: 1, Pro: 3, Prime: Unlimited)
--- 4. Multi-workspace / multi-project switching in top-right profile menu
+-- APNI ESTATE INTERIORS - LICENSE-BASED MULTI-COMPANY AUTH & TEAM SYSTEM
+-- Supports:
+-- 1. Company-issued ID & Password licenses (2 / 3 / 5 accounts per plan)
+-- 2. Project limits enforced by plan (2 / 5 / Unlimited)
+-- 3. Same email across multiple companies (different pass -> direct company;
+--    same pass -> "Choose Company" picker + top-right switcher)
+-- 4. Instant license revocation & direct access without paywalls for team seats
 -- ==============================================================================
+
+create extension if not exists pgcrypto with schema extensions;
 
 -- 1. Expand organizations status & plan constraints
 alter table if exists public.organizations
@@ -3593,125 +3619,138 @@ alter table if exists public.organizations
     'starter', 'studio', 'pro', 'basic', 'enterprise'
   ));
 
--- 2. Expand profiles for standalone signup & multi-workspace switching
-alter table if exists public.profiles
-  alter column organization_id drop not null;
-
+-- 2. Relax profiles FK so both studio owners & company licenses hold clean profile mirrors
+alter table if exists public.profiles drop constraint if exists profiles_id_fkey;
+alter table if exists public.profiles alter column organization_id drop not null;
 alter table if exists public.profiles
   add column if not exists email text,
   add column if not exists studio_name text,
   add column if not exists city text,
   add column if not exists business_type text,
-  add column if not exists account_status text default 'pending_profile'
-    check (account_status in ('pending_profile', 'pending_approval', 'active', 'expired', 'rejected')),
-  add column if not exists personal_organization_id uuid references public.organizations(id) on delete set null;
+  add column if not exists account_status text default 'active';
 
-create index if not exists idx_profiles_email_lower on public.profiles (lower(trim(email)));
-
--- Backfill email & personal_organization_id where missing
-update public.profiles p
-set
-  email = coalesce(p.email, lower(u.email)),
-  personal_organization_id = coalesce(p.personal_organization_id, p.organization_id),
-  account_status = case
-    when p.organization_id is not null and (p.account_status is null or p.account_status = 'pending_profile')
-      then 'active'
-    else coalesce(p.account_status, 'pending_profile')
-  end
-from auth.users u
-where p.id = u.id
-  and (p.email is null or p.personal_organization_id is null);
-
--- 3. Multi-workspace membership table (many-to-many between auth.users & organizations)
-create table if not exists public.organization_members (
+-- 3. Owner accounts table (created via Create Account + Zoho OTP)
+create table if not exists public.app_users (
   id uuid primary key default gen_random_uuid(),
-  organization_id uuid not null references public.organizations(id) on delete cascade,
-  user_id uuid not null references auth.users(id) on delete cascade,
-  email text not null,
-  full_name text,
-  role text not null default 'member' check (role in ('owner', 'admin', 'designer', 'supervisor', 'member')),
-  status text not null default 'active' check (status in ('active', 'suspended')),
-  invited_by uuid references auth.users(id) on delete set null,
+  email text not null unique,
+  password_hash text not null,
+  full_name text not null default '',
+  studio_name text not null default '',
+  phone text default '',
+  city text default '',
+  business_type text default '',
+  account_status text not null default 'pending_profile'
+    check (account_status in ('pending_profile', 'pending_approval', 'active', 'expired', 'rejected')),
+  organization_id uuid references public.organizations(id) on delete set null,
+  email_verified boolean not null default true,
   created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  unique (organization_id, user_id)
+  updated_at timestamptz not null default now()
 );
 
-create index if not exists idx_org_members_user on public.organization_members (user_id, status);
-create index if not exists idx_org_members_org on public.organization_members (organization_id, status);
-create index if not exists idx_org_members_email on public.organization_members (lower(trim(email)));
-
-drop trigger if exists trg_org_members_updated_at on public.organization_members;
-create trigger trg_org_members_updated_at
-  before update on public.organization_members
+create index if not exists idx_app_users_email on public.app_users (lower(trim(email)));
+drop trigger if exists trg_app_users_updated_at on public.app_users;
+create trigger trg_app_users_updated_at
+  before update on public.app_users
   for each row execute function public.set_updated_at();
 
--- Backfill existing profiles into organization_members
-insert into public.organization_members (organization_id, user_id, email, full_name, role, status)
-select
-  p.organization_id,
-  p.id,
-  lower(trim(coalesce(p.email, u.email, ''))),
-  p.full_name,
-  p.role,
-  'active'
-from public.profiles p
-join auth.users u on u.id = p.id
-where p.organization_id is not null
-on conflict (organization_id, user_id) do nothing;
-
--- 4. Email-based team invitations table
-create table if not exists public.team_invitations (
+-- 4. Company-issued team member licenses (ID + Password per organization)
+-- Different organizations CAN issue licenses for the same email with same or different passwords!
+create table if not exists public.company_licenses (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
-  organization_name text not null,
   email text not null,
+  full_name text not null,
   role text not null default 'designer' check (role in ('admin', 'designer', 'supervisor', 'member')),
-  project_id uuid references public.projects(id) on delete set null,
-  project_name text,
-  invited_by uuid references auth.users(id) on delete set null,
-  invited_by_name text,
-  status text not null default 'pending' check (status in ('pending', 'accepted', 'revoked')),
+  phone text default '',
+  password_hash text not null,
+  status text not null default 'active' check (status in ('active', 'revoked')),
+  created_by uuid,
   created_at timestamptz not null default now(),
-  accepted_at timestamptz,
+  updated_at timestamptz not null default now(),
   unique (organization_id, email)
 );
 
-create index if not exists idx_team_invitations_email_lower on public.team_invitations (lower(trim(email)), status);
-create index if not exists idx_team_invitations_org on public.team_invitations (organization_id, status);
+create index if not exists idx_company_licenses_org on public.company_licenses (organization_id, status);
+create index if not exists idx_company_licenses_email on public.company_licenses (lower(trim(email)), status);
+drop trigger if exists trg_company_licenses_updated_at on public.company_licenses;
+create trigger trg_company_licenses_updated_at
+  before update on public.company_licenses
+  for each row execute function public.set_updated_at();
 
--- 5. Security helper functions
-create or replace function public.is_org_member(p_org_id uuid)
-returns boolean
+-- 5. Session store (bound via x-apni-session HTTP header)
+create table if not exists public.app_sessions (
+  token text primary key,
+  user_id uuid not null,
+  account_type text not null check (account_type in ('owner', 'license')),
+  organization_id uuid references public.organizations(id) on delete cascade,
+  license_id uuid references public.company_licenses(id) on delete cascade,
+  email text not null,
+  role text not null default 'member',
+  allowed_switch_targets jsonb not null default '[]'::jsonb,
+  expires_at timestamptz not null default (now() + interval '30 days'),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_app_sessions_license on public.app_sessions (license_id);
+create index if not exists idx_app_sessions_org on public.app_sessions (organization_id);
+
+-- Protect sensitive credential & session tables from direct REST reads/writes
+alter table public.app_users enable row level security;
+alter table public.company_licenses enable row level security;
+alter table public.app_sessions enable row level security;
+
+-- 6. Unified Session & Identity Helpers (works seamlessly with x-apni-session OR Supabase auth.uid)
+create or replace function public.current_app_session_token()
+returns text
+language sql
+stable
+as $$
+  select nullif(trim(coalesce((current_setting('request.headers', true)::jsonb ->> 'x-apni-session'), '')), '');
+$$;
+
+create or replace function public.current_app_user_id()
+returns uuid
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select exists (
-    select 1 from public.organization_members
-    where organization_id = p_org_id
-      and user_id = auth.uid()
-      and status = 'active'
+  select coalesce(
+    (
+      select s.user_id
+      from public.app_sessions s
+      left join public.company_licenses l on l.id = s.license_id
+      where s.token = public.current_app_session_token()
+        and s.expires_at > now()
+        and (s.license_id is null or l.status = 'active')
+      limit 1
+    ),
+    auth.uid()
   );
 $$;
 
-create or replace function public.is_org_admin_or_owner(p_org_id uuid)
-returns boolean
+create or replace function public.current_user_org_id()
+returns uuid
 language sql
 stable
 security definer
 set search_path = public
 as $$
-  select exists (
-    select 1 from public.organization_members
-    where organization_id = p_org_id
-      and user_id = auth.uid()
-      and status = 'active'
-      and role in ('owner', 'admin')
+  select coalesce(
+    (
+      select s.organization_id
+      from public.app_sessions s
+      left join public.company_licenses l on l.id = s.license_id
+      where s.token = public.current_app_session_token()
+        and s.expires_at > now()
+        and (s.license_id is null or l.status = 'active')
+      limit 1
+    ),
+    (select organization_id from public.profiles where id = auth.uid() limit 1)
   );
 $$;
 
+-- 7. Plan Limits (2 / 3 / 5 Team Licenses and 2 / 5 / Unlimited Projects)
 create or replace function public.get_plan_team_limit(p_plan text)
 returns integer
 language sql
@@ -3735,217 +3774,485 @@ as $$
   select case lower(trim(coalesce(p_plan, 'standard')))
     when 'prime' then null
     when 'enterprise' then null
-    when 'professional' then 3
-    when 'studio' then 3
-    when 'pro' then 3
-    else 1
+    when 'professional' then 5
+    when 'studio' then 5
+    when 'pro' then 5
+    else 2
   end;
 $$;
 
--- 6. RLS Policies for organization_members, team_invitations, organizations, and profiles
-alter table public.organization_members enable row level security;
-alter table public.team_invitations enable row level security;
+-- Enforce project creation limit on DB insert as well
+create or replace function public.enforce_project_plan_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_plan text;
+  v_limit integer;
+  v_count integer;
+begin
+  select plan into v_plan from public.organizations where id = new.organization_id;
+  v_limit := public.get_plan_project_limit(v_plan);
+  if v_limit is not null then
+    select count(*) into v_count from public.projects where organization_id = new.organization_id;
+    if v_count >= v_limit then
+      raise exception 'Project limit reached: Your % plan allows up to % projects. Upgrade to add more.', coalesce(v_plan, 'standard'), v_limit;
+    end if;
+  end if;
+  return new;
+end;
+$$;
 
-drop policy if exists "Members can view org memberships" on public.organization_members;
-create policy "Members can view org memberships"
-  on public.organization_members for select
-  using (user_id = auth.uid() or public.is_org_member(organization_id));
+drop trigger if exists trg_enforce_project_plan_limit on public.projects;
+create trigger trg_enforce_project_plan_limit
+  before insert on public.projects
+  for each row execute function public.enforce_project_plan_limit();
 
-drop policy if exists "Owners and admins manage org members" on public.organization_members;
-create policy "Owners and admins manage org members"
-  on public.organization_members for all
-  using (public.is_org_admin_or_owner(organization_id))
-  with check (public.is_org_admin_or_owner(organization_id));
-
-drop policy if exists "Org members and invitees read invitations" on public.team_invitations;
-create policy "Org members and invitees read invitations"
-  on public.team_invitations for select
-  using (
-    public.is_org_member(organization_id)
-    or lower(trim(email)) = lower(trim(coalesce(auth.jwt() ->> 'email', '')))
-  );
-
-drop policy if exists "Owners and admins manage invitations" on public.team_invitations;
-create policy "Owners and admins manage invitations"
-  on public.team_invitations for all
-  using (public.is_org_admin_or_owner(organization_id))
-  with check (public.is_org_admin_or_owner(organization_id));
-
--- Allow users to view all organizations they belong to
+-- Relax profiles RLS cleanly so license sessions can read team profiles in their org
 drop policy if exists "Users can view their own organization" on public.organizations;
 create policy "Users can view their own organization"
   on public.organizations for select
-  using (id = public.current_user_org_id() or public.is_org_member(id));
+  using (id = public.current_user_org_id());
 
 drop policy if exists "Organization owners can update their organization" on public.organizations;
 create policy "Organization owners can update their organization"
   on public.organizations for update
-  using (id = public.current_user_org_id() and public.is_org_admin_or_owner(id));
+  using (id = public.current_user_org_id());
 
--- Profiles RLS updates: users can always read/insert/update their own profile row
 drop policy if exists "Users can view profiles in their organization" on public.profiles;
 create policy "Users can view profiles in their organization"
   on public.profiles for select
-  using (id = auth.uid() or organization_id = public.current_user_org_id() or public.is_org_member(organization_id));
+  using (id = public.current_app_user_id() or organization_id = public.current_user_org_id());
 
-drop policy if exists "Users can insert their own profile" on public.profiles;
-create policy "Users can insert their own profile"
-  on public.profiles for insert
-  with check (id = auth.uid());
+drop policy if exists "Users can update their own profile" on public.profiles;
+create policy "Users can update their own profile"
+  on public.profiles for update
+  using (id = public.current_app_user_id());
 
--- 7. Guard profiles.organization_id and profiles.role from client-side tampering
-create or replace function public.prevent_self_role_escalation()
-returns trigger as $$
-declare
-  v_caller_role text;
-begin
-  -- Trusted RPC workspace switch / org creation bypass
-  if current_setting('app.switching_org', true) = 'true' then
-    return new;
-  end if;
+-- 8. Core Authentication, Multi-Company Selection & License RPCs
 
-  -- Prevent users from moving themselves into another organization directly
-  if new.organization_id is distinct from old.organization_id then
-    if old.organization_id is not null then
-      raise exception 'Workspace switches must be performed through switch_active_organization.';
-    end if;
-  end if;
-
-  if new.role is not distinct from old.role then
-    return new;
-  end if;
-
-  select role into v_caller_role
-  from public.organization_members
-  where organization_id = new.organization_id
-    and user_id = auth.uid()
-    and status = 'active'
-  limit 1;
-
-  if v_caller_role is null or v_caller_role not in ('owner', 'admin') then
-    raise exception 'Unauthorized: Only studio owners and admins can modify team roles.';
-  end if;
-
-  if (old.role = 'owner' or new.role = 'owner') and v_caller_role <> 'owner' then
-    raise exception 'Unauthorized: Only studio owners can assign or modify the owner role.';
-  end if;
-
-  return new;
-end;
-$$ language plpgsql security definer set search_path = public;
-
-drop trigger if exists trg_prevent_role_escalation on public.profiles;
-create trigger trg_prevent_role_escalation
-  before update on public.profiles
-  for each row
-  execute function public.prevent_self_role_escalation();
-
--- 8. Core RPCs for signup bootstrap, email invites, workspace switching, & subscription plans
-
--- 8.1 Ensure a starter profile row exists immediately after signup/login and sync pending invites
-create or replace function public.sync_my_invitations()
+create or replace function public.app_check_email_available(p_email text)
 returns jsonb
 language plpgsql
 security definer
-set search_path = public, pg_temp
+set search_path = public, extensions, pg_temp
 as $$
 declare
-  v_uid uuid := auth.uid();
-  v_email text;
-  v_full_name text;
-  v_profile public.profiles%rowtype;
-  v_inv record;
-  v_first_org_id uuid;
-  v_first_role text;
-  v_synced_count integer := 0;
+  v_clean text := lower(trim(coalesce(p_email, '')));
+  v_exists boolean;
 begin
-  if v_uid is null then
-    raise exception 'Authentication required.';
+  select exists(select 1 from public.app_users where lower(trim(email)) = v_clean) into v_exists;
+  return jsonb_build_object('exists', v_exists);
+end;
+$$;
+
+grant execute on function public.app_check_email_available(text) to anon, authenticated;
+
+create or replace function public.app_register_owner(
+  p_email text,
+  p_password text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_clean_email text := lower(trim(coalesce(p_email, '')));
+  v_user_id uuid;
+  v_token text;
+  v_default_name text;
+begin
+  if v_clean_email = '' or position('@' in v_clean_email) = 0 then
+    raise exception 'Valid email address is required.';
+  end if;
+  if p_password is null or length(p_password) < 6 then
+    raise exception 'Password must be at least 6 characters.';
+  end if;
+  if exists(select 1 from public.app_users where lower(trim(email)) = v_clean_email) then
+    raise exception 'An owner studio account with this email already exists. Please sign in instead.';
   end if;
 
-  v_email := lower(trim(coalesce(auth.jwt() ->> 'email', '')));
-  if v_email = '' then
-    select lower(trim(email)) into v_email from auth.users where id = v_uid;
-  end if;
+  v_default_name := split_part(v_clean_email, '@', 1);
 
-  select coalesce(nullif(trim(raw_user_meta_data ->> 'full_name'), ''), split_part(v_email, '@', 1))
-  into v_full_name
-  from auth.users where id = v_uid;
+  insert into public.app_users (email, password_hash, full_name, account_status)
+  values (
+    v_clean_email,
+    extensions.crypt(p_password, extensions.gen_salt('bf')),
+    v_default_name,
+    'pending_profile'
+  ) returning id into v_user_id;
 
   insert into public.profiles (id, email, full_name, role, account_status)
-  values (v_uid, v_email, v_full_name, 'member', 'pending_profile')
+  values (v_user_id, v_clean_email, v_default_name, 'owner', 'pending_profile')
   on conflict (id) do update set
-    email = coalesce(public.profiles.email, excluded.email);
+    email = excluded.email,
+    full_name = excluded.full_name,
+    role = 'owner',
+    account_status = 'pending_profile';
 
-  select * into v_profile from public.profiles where id = v_uid;
-
-  for v_inv in
-    select *
-    from public.team_invitations
-    where lower(trim(email)) = v_email
-      and status = 'pending'
-    order by created_at asc
-  loop
-    insert into public.organization_members (
-      organization_id, user_id, email, full_name, role, status, invited_by
-    ) values (
-      v_inv.organization_id,
-      v_uid,
-      v_email,
-      coalesce(nullif(trim(v_profile.full_name), ''), v_full_name),
-      v_inv.role,
-      'active',
-      v_inv.invited_by
-    )
-    on conflict (organization_id, user_id) do update set
-      status = 'active',
-      role = excluded.role;
-
-    update public.team_invitations
-    set status = 'accepted', accepted_at = now()
-    where id = v_inv.id;
-
-    if v_first_org_id is null then
-      v_first_org_id := v_inv.organization_id;
-      v_first_role := v_inv.role;
-    end if;
-
-    v_synced_count := v_synced_count + 1;
-  end loop;
-
-  -- If user has no active organization yet and has an invited workspace, activate it automatically
-  if v_profile.organization_id is null then
-    if v_first_org_id is null then
-      select organization_id, role into v_first_org_id, v_first_role
-      from public.organization_members
-      where user_id = v_uid and status = 'active'
-      order by created_at asc
-      limit 1;
-    end if;
-
-    if v_first_org_id is not null then
-      perform set_config('app.switching_org', 'true', true);
-      update public.profiles
-      set
-        organization_id = v_first_org_id,
-        role = coalesce(v_first_role, 'member')
-      where id = v_uid;
-    end if;
-  end if;
+  v_token := encode(extensions.gen_random_bytes(24), 'hex');
+  insert into public.app_sessions (token, user_id, account_type, organization_id, email, role)
+  values (v_token, v_user_id, 'owner', null, v_clean_email, 'owner');
 
   return jsonb_build_object(
-    'synced_invitations', v_synced_count,
-    'active_organization_id', coalesce(v_profile.organization_id, v_first_org_id)
+    'session_token', v_token,
+    'user_id', v_user_id,
+    'email', v_clean_email,
+    'account_status', 'pending_profile'
   );
 end;
 $$;
 
-grant execute on function public.sync_my_invitations to authenticated;
+grant execute on function public.app_register_owner(text, text) to anon, authenticated;
 
--- 8.2 Complete lightweight profile for an invited member (skips creating personal studio/trial gate)
-create or replace function public.complete_invited_profile(
+-- Multi-company Login RPC:
+-- Matches BOTH owner accounts and active company_licenses by (email, password).
+-- Different passwords for different companies automatically open the matching company.
+-- Same email & same password across 2+ companies lets user pick which company to open!
+create or replace function public.app_login(
+  p_email text,
+  p_password text,
+  p_preferred_org_id uuid default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_clean_email text := lower(trim(coalesce(p_email, '')));
+  v_matches jsonb := '[]'::jsonb;
+  v_owner record;
+  v_lic record;
+  v_projects jsonb;
+  v_chosen jsonb;
+  v_token text;
+begin
+  if v_clean_email = '' or coalesce(p_password, '') = '' then
+    raise exception 'Email and password are required.';
+  end if;
+
+  -- 1. Check owner account match
+  for v_owner in
+    select
+      u.*,
+      o.id as org_id,
+      o.name as org_name,
+      o.plan as org_plan,
+      o.subscription_status as org_status,
+      o.trial_ends_at as org_trial_ends
+    from public.app_users u
+    left join public.organizations o on o.id = u.organization_id
+    where lower(trim(u.email)) = v_clean_email
+      and u.password_hash = extensions.crypt(p_password, u.password_hash)
+  loop
+    v_projects := '[]'::jsonb;
+    if v_owner.org_id is not null then
+      select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'status', p.status, 'location', p.location) order by p.created_at desc), '[]'::jsonb)
+      into v_projects
+      from public.projects p where p.organization_id = v_owner.org_id;
+    end if;
+
+    v_matches := v_matches || jsonb_build_array(jsonb_build_object(
+      'company_id', v_owner.org_id,
+      'company_name', coalesce(nullif(trim(v_owner.org_name), ''), nullif(trim(v_owner.studio_name), ''), 'My Studio'),
+      'role', 'owner',
+      'account_type', 'owner',
+      'user_id', v_owner.id,
+      'license_id', null,
+      'plan', coalesce(v_owner.org_plan, 'standard'),
+      'subscription_status', coalesce(v_owner.org_status, v_owner.account_status),
+      'account_status', v_owner.account_status,
+      'trial_ends_at', v_owner.org_trial_ends,
+      'full_name', coalesce(nullif(trim(v_owner.full_name), ''), split_part(v_clean_email, '@', 1)),
+      'email', v_clean_email,
+      'phone', v_owner.phone,
+      'city', coalesce(v_owner.city, ''),
+      'business_type', coalesce(v_owner.business_type, ''),
+      'projects', v_projects
+    ));
+  end loop;
+
+  -- 2. Check all active company licenses matching this email + password
+  for v_lic in
+    select
+      l.*,
+      o.name as org_name,
+      o.plan as org_plan,
+      o.subscription_status as org_status,
+      o.trial_ends_at as org_trial_ends
+    from public.company_licenses l
+    join public.organizations o on o.id = l.organization_id
+    where lower(trim(l.email)) = v_clean_email
+      and l.status = 'active'
+      and l.password_hash = extensions.crypt(p_password, l.password_hash)
+    order by l.created_at asc
+  loop
+    select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'status', p.status, 'location', p.location) order by p.created_at desc), '[]'::jsonb)
+    into v_projects
+    from public.projects p where p.organization_id = v_lic.organization_id;
+
+    v_matches := v_matches || jsonb_build_array(jsonb_build_object(
+      'company_id', v_lic.organization_id,
+      'company_name', v_lic.org_name,
+      'role', v_lic.role,
+      'account_type', 'license',
+      'user_id', v_lic.id,
+      'license_id', v_lic.id,
+      'plan', coalesce(v_lic.org_plan, 'standard'),
+      'subscription_status', case when coalesce(v_lic.org_status, '') in ('pending_profile', 'pending_approval') then 'active' else coalesce(v_lic.org_status, 'active') end,
+      'account_status', 'active',
+      'trial_ends_at', v_lic.org_trial_ends,
+      'full_name', v_lic.full_name,
+      'email', v_clean_email,
+      'phone', coalesce(v_lic.phone, ''),
+      'city', '',
+      'business_type', '',
+      'projects', v_projects
+    ));
+  end loop;
+
+  if jsonb_array_length(v_matches) = 0 then
+    raise exception 'Invalid email or password (or your company license was revoked).';
+  end if;
+
+  if jsonb_array_length(v_matches) > 1 and p_preferred_org_id is null then
+    return jsonb_build_object(
+      'requires_company_selection', true,
+      'companies', v_matches
+    );
+  end if;
+
+  -- Pick chosen company
+  if p_preferred_org_id is not null then
+    select item into v_chosen
+    from jsonb_array_elements(v_matches) as item
+    where (item ->> 'company_id')::uuid = p_preferred_org_id
+    limit 1;
+  end if;
+
+  if v_chosen is null then
+    v_chosen := v_matches -> 0;
+  end if;
+
+  v_token := encode(extensions.gen_random_bytes(24), 'hex');
+
+  insert into public.app_sessions (
+    token,
+    user_id,
+    account_type,
+    organization_id,
+    license_id,
+    email,
+    role,
+    allowed_switch_targets
+  ) values (
+    v_token,
+    (v_chosen ->> 'user_id')::uuid,
+    v_chosen ->> 'account_type',
+    nullif(v_chosen ->> 'company_id', '')::uuid,
+    nullif(v_chosen ->> 'license_id', '')::uuid,
+    v_clean_email,
+    v_chosen ->> 'role',
+    v_matches
+  );
+
+  return jsonb_build_object(
+    'requires_company_selection', false,
+    'session_token', v_token,
+    'active_company', v_chosen,
+    'companies', v_matches
+  );
+end;
+$$;
+
+grant execute on function public.app_login(text, text, uuid) to anon, authenticated;
+
+-- Retrieve current active session + fresh organization & switchable company list
+create or replace function public.app_get_session()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_token text := public.current_app_session_token();
+  v_sess public.app_sessions%rowtype;
+  v_lic public.company_licenses%rowtype;
+  v_user public.app_users%rowtype;
+  v_org public.organizations%rowtype;
+  v_companies jsonb := '[]'::jsonb;
+  v_item jsonb;
+  v_org_id uuid;
+  v_projects jsonb;
+  v_switch_org record;
+begin
+  if v_token is null then
+    return jsonb_build_object('valid', false);
+  end if;
+
+  select * into v_sess
+  from public.app_sessions
+  where token = v_token and expires_at > now();
+
+  if v_sess.token is null then
+    return jsonb_build_object('valid', false);
+  end if;
+
+  -- If logged into a license, verify license has NOT been revoked
+  if v_sess.account_type = 'license' then
+    select * into v_lic
+    from public.company_licenses
+    where id = v_sess.license_id and status = 'active';
+    if v_lic.id is null then
+      delete from public.app_sessions where token = v_token;
+      return jsonb_build_object('valid', false, 'revoked', true);
+    end if;
+  else
+    select * into v_user from public.app_users where id = v_sess.user_id;
+    if v_user.id is null then
+      return jsonb_build_object('valid', false);
+    end if;
+  end if;
+
+  if v_sess.organization_id is not null then
+    select * into v_org from public.organizations where id = v_sess.organization_id;
+  end if;
+
+  -- Rebuild fresh projects for each company inside allowed_switch_targets
+  for v_item in select * from jsonb_array_elements(v_sess.allowed_switch_targets)
+  loop
+    v_org_id := nullif(v_item ->> 'company_id', '')::uuid;
+    if v_org_id is not null then
+      -- Skip if license was revoked since login
+      if (v_item ->> 'account_type') = 'license' and not exists (
+        select 1 from public.company_licenses
+        where id = (v_item ->> 'license_id')::uuid and status = 'active'
+      ) then
+        continue;
+      end if;
+
+      select * into v_switch_org from public.organizations where id = v_org_id;
+      select coalesce(jsonb_agg(jsonb_build_object('id', p.id, 'name', p.name, 'status', p.status, 'location', p.location) order by p.created_at desc), '[]'::jsonb)
+      into v_projects
+      from public.projects p where p.organization_id = v_org_id;
+
+      v_companies := v_companies || jsonb_build_array(jsonb_build_object(
+        'organization_id', v_org_id,
+        'organization_name', coalesce(v_switch_org.name, v_item ->> 'company_name'),
+        'role', v_item ->> 'role',
+        'plan', coalesce(v_switch_org.plan, v_item ->> 'plan'),
+        'subscription_status', coalesce(v_switch_org.subscription_status, v_item ->> 'subscription_status'),
+        'trial_ends_at', coalesce(v_switch_org.trial_ends_at, (v_item ->> 'trial_ends_at')::timestamptz),
+        'is_personal', (v_item ->> 'account_type') = 'owner',
+        'is_active', v_org_id = v_sess.organization_id,
+        'projects', v_projects
+      ));
+    end if;
+  end loop;
+
+  return jsonb_build_object(
+    'valid', true,
+    'account_type', v_sess.account_type,
+    'user_id', v_sess.user_id,
+    'email', v_sess.email,
+    'role', v_sess.role,
+    'full_name', coalesce(v_lic.full_name, v_user.full_name, split_part(v_sess.email, '@', 1)),
+    'phone', coalesce(v_lic.phone, v_user.phone, ''),
+    'city', coalesce(v_org.city, v_user.city, ''),
+    'business_type', coalesce(v_user.business_type, ''),
+    'account_status', case
+      when v_sess.account_type = 'license' then 'active'
+      else coalesce(v_user.account_status, 'pending_profile')
+    end,
+    'organization', case when v_org.id is not null then jsonb_build_object(
+      'id', v_org.id,
+      'name', v_org.name,
+      'subscription_status', case
+        when v_sess.account_type = 'license' and v_org.subscription_status in ('pending_profile', 'pending_approval') then 'active'
+        else v_org.subscription_status
+      end,
+      'plan', v_org.plan,
+      'trial_started_at', v_org.trial_started_at,
+      'trial_ends_at', v_org.trial_ends_at,
+      'city', v_org.city,
+      'gst_number', v_org.gst_number,
+      'address', v_org.address,
+      'company_email', v_org.company_email,
+      'company_phone', v_org.company_phone,
+      'website', v_org.website,
+      'currency', v_org.currency,
+      'financial_year_start', v_org.financial_year_start
+    ) else null end,
+    'companies', v_companies
+  );
+end;
+$$;
+
+grant execute on function public.app_get_session() to anon, authenticated;
+
+-- Switch active company between allowed targets matched on login
+create or replace function public.app_switch_company(p_target_org_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_token text := public.current_app_session_token();
+  v_sess public.app_sessions%rowtype;
+  v_target jsonb;
+begin
+  if v_token is null then
+    raise exception 'Authentication required.';
+  end if;
+
+  select * into v_sess from public.app_sessions where token = v_token and expires_at > now();
+  if v_sess.token is null then
+    raise exception 'Session expired.';
+  end if;
+
+  select item into v_target
+  from jsonb_array_elements(v_sess.allowed_switch_targets) as item
+  where nullif(item ->> 'company_id', '')::uuid = p_target_org_id
+  limit 1;
+
+  if v_target is null then
+    raise exception 'Selected company is not linked to these credentials.';
+  end if;
+
+  if (v_target ->> 'account_type') = 'license' and not exists (
+    select 1 from public.company_licenses
+    where id = (v_target ->> 'license_id')::uuid and status = 'active'
+  ) then
+    raise exception 'Your license for this company has been revoked.';
+  end if;
+
+  update public.app_sessions
+  set
+    organization_id = p_target_org_id,
+    user_id = (v_target ->> 'user_id')::uuid,
+    account_type = v_target ->> 'account_type',
+    license_id = nullif(v_target ->> 'license_id', '')::uuid,
+    role = v_target ->> 'role'
+  where token = v_token;
+
+  return public.app_get_session();
+end;
+$$;
+
+grant execute on function public.app_switch_company(uuid) to anon, authenticated;
+
+-- Complete studio profile for newly registered owner
+create or replace function public.app_complete_studio_setup(
+  p_studio_name text,
   p_full_name text,
-  p_phone text default null
+  p_phone text,
+  p_city text,
+  p_business_type text default 'Turnkey Interior Contractor'
 )
 returns jsonb
 language plpgsql
@@ -3953,173 +4260,85 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-  v_uid uuid := auth.uid();
-  v_has_membership boolean;
-begin
-  if v_uid is null then
-    raise exception 'Authentication required.';
-  end if;
-
-  perform public.sync_my_invitations();
-
-  select exists (
-    select 1 from public.organization_members
-    where user_id = v_uid and status = 'active'
-  ) into v_has_membership;
-
-  if not v_has_membership then
-    raise exception 'No active workspace invitation found for your account.';
-  end if;
-
-  update public.profiles
-  set
-    full_name = coalesce(nullif(trim(p_full_name), ''), full_name),
-    phone = coalesce(nullif(trim(p_phone), ''), phone),
-    account_status = 'active'
-  where id = v_uid;
-
-  update public.organization_members
-  set full_name = coalesce(nullif(trim(p_full_name), ''), full_name)
-  where user_id = v_uid;
-
-  return jsonb_build_object('success', true);
-end;
-$$;
-
-grant execute on function public.complete_invited_profile to authenticated;
-
--- 8.3 Updated atomic trial/studio setup RPC (supports standard/professional/prime + multi-org)
-create or replace function public.create_trial_organization(
-  org_name text,
-  full_name text,
-  phone text default null,
-  plan_name text default 'standard',
-  city_name text default null,
-  business_type_name text default null,
-  sub_status text default 'pending_approval'
-)
-returns json
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $$
-declare
-  v_user_id uuid;
-  v_email text;
+  v_token text := public.current_app_session_token();
+  v_sess public.app_sessions%rowtype;
   v_org_id uuid;
   v_trial_start timestamptz := now();
   v_trial_end timestamptz := now() + interval '7 days';
-  v_clean_plan text := coalesce(nullif(lower(trim(plan_name)), ''), 'standard');
-  v_clean_status text := coalesce(nullif(lower(trim(sub_status)), ''), 'pending_approval');
+  v_updated_targets jsonb;
 begin
-  v_user_id := auth.uid();
-  if v_user_id is null then
-    raise exception 'Unauthorized: User must be signed in to create an organization.';
+  if v_token is null then
+    raise exception 'Authentication required.';
   end if;
 
-  v_email := lower(trim(coalesce(auth.jwt() ->> 'email', '')));
-  if v_email = '' then
-    select lower(trim(email)) into v_email from auth.users where id = v_user_id;
+  select * into v_sess from public.app_sessions where token = v_token and expires_at > now();
+  if v_sess.token is null or v_sess.account_type <> 'owner' then
+    raise exception 'Only registered studio owners can configure studio profiles.';
   end if;
 
-  if v_clean_status not in ('trial', 'active_trial', 'pending_approval', 'active') then
-    v_clean_status := 'pending_approval';
-  end if;
-
-  -- Check if user already has a personal organization
-  select personal_organization_id into v_org_id
-  from public.profiles
-  where id = v_user_id;
+  select organization_id into v_org_id from public.app_users where id = v_sess.user_id;
 
   if v_org_id is null then
     insert into public.organizations (
-      name,
-      owner_user_id,
-      subscription_status,
-      trial_started_at,
-      trial_ends_at,
-      plan,
-      city
+      name, owner_user_id, subscription_status, trial_started_at, trial_ends_at, plan, city
     ) values (
-      coalesce(nullif(trim(org_name), ''), 'My Interior Studio'),
-      v_user_id,
-      v_clean_status,
-      v_trial_start,
-      v_trial_end,
-      v_clean_plan,
-      city_name
+      trim(p_studio_name), v_sess.user_id, 'pending_approval', v_trial_start, v_trial_end, 'standard', trim(p_city)
     ) returning id into v_org_id;
   else
     update public.organizations
-    set
-      name = coalesce(nullif(trim(org_name), ''), name),
-      city = coalesce(city_name, city)
+    set name = trim(p_studio_name), city = trim(p_city)
     where id = v_org_id;
   end if;
 
-  perform set_config('app.switching_org', 'true', true);
+  update public.app_users
+  set
+    organization_id = v_org_id,
+    studio_name = trim(p_studio_name),
+    full_name = trim(p_full_name),
+    phone = trim(p_phone),
+    city = trim(p_city),
+    business_type = coalesce(nullif(trim(p_business_type), ''), business_type),
+    account_status = 'pending_approval'
+  where id = v_sess.user_id;
 
-  insert into public.profiles (
-    id,
-    organization_id,
-    personal_organization_id,
-    email,
-    full_name,
-    studio_name,
-    role,
-    phone,
-    city,
-    business_type,
-    account_status
-  ) values (
-    v_user_id,
-    v_org_id,
-    v_org_id,
-    v_email,
-    coalesce(nullif(trim(full_name), ''), 'Studio Owner'),
-    coalesce(nullif(trim(org_name), ''), 'My Interior Studio'),
-    'owner',
-    phone,
-    city_name,
-    business_type_name,
-    case when v_clean_status in ('active', 'active_trial', 'trial') then 'active' else 'pending_approval' end
-  )
+  insert into public.profiles (id, organization_id, email, full_name, studio_name, role, phone, city, business_type, account_status)
+  values (v_sess.user_id, v_org_id, v_sess.email, trim(p_full_name), trim(p_studio_name), 'owner', trim(p_phone), trim(p_city), p_business_type, 'pending_approval')
   on conflict (id) do update set
     organization_id = v_org_id,
-    personal_organization_id = v_org_id,
-    email = coalesce(public.profiles.email, excluded.email),
     full_name = excluded.full_name,
     studio_name = excluded.studio_name,
-    phone = coalesce(excluded.phone, public.profiles.phone),
-    city = coalesce(excluded.city, public.profiles.city),
-    business_type = coalesce(excluded.business_type, public.profiles.business_type),
-    role = 'owner',
-    account_status = case when v_clean_status in ('active', 'active_trial', 'trial') then 'active' else 'pending_approval' end;
+    phone = excluded.phone,
+    city = excluded.city,
+    business_type = excluded.business_type,
+    account_status = 'pending_approval',
+    role = 'owner';
 
-  insert into public.organization_members (
-    organization_id, user_id, email, full_name, role, status
-  ) values (
-    v_org_id, v_user_id, v_email, coalesce(nullif(trim(full_name), ''), 'Studio Owner'), 'owner', 'active'
-  )
-  on conflict (organization_id, user_id) do update set
-    role = 'owner',
-    status = 'active',
-    full_name = excluded.full_name;
-
-  return json_build_object(
-    'organization_id', v_org_id,
-    'user_id', v_user_id,
-    'plan', v_clean_plan,
-    'subscription_status', v_clean_status,
+  v_updated_targets := jsonb_build_array(jsonb_build_object(
+    'company_id', v_org_id,
+    'company_name', trim(p_studio_name),
+    'role', 'owner',
+    'account_type', 'owner',
+    'user_id', v_sess.user_id,
+    'license_id', null,
+    'plan', 'standard',
+    'subscription_status', 'pending_approval',
     'trial_ends_at', v_trial_end
-  );
+  ));
+
+  update public.app_sessions
+  set
+    organization_id = v_org_id,
+    allowed_switch_targets = v_updated_targets
+  where token = v_token;
+
+  return public.app_get_session();
 end;
 $$;
 
-grant execute on function public.create_trial_organization to authenticated;
+grant execute on function public.app_complete_studio_setup(text, text, text, text, text) to anon, authenticated;
 
--- 8.4 Activate paid subscription plan or submit 7-day trial request for caller's personal studio
-create or replace function public.update_my_subscription(
+-- Update subscription plan / request 7-day trial
+create or replace function public.app_update_subscription(
   p_status text,
   p_plan text default 'standard'
 )
@@ -4129,491 +4348,402 @@ security definer
 set search_path = public, pg_temp
 as $$
 declare
-  v_uid uuid := auth.uid();
-  v_org_id uuid;
+  v_token text := public.current_app_session_token();
+  v_sess public.app_sessions%rowtype;
   v_clean_plan text := coalesce(nullif(lower(trim(p_plan)), ''), 'standard');
 begin
-  if v_uid is null then
+  if v_token is null then
     raise exception 'Authentication required.';
   end if;
-
-  select coalesce(personal_organization_id, organization_id) into v_org_id
-  from public.profiles where id = v_uid;
-
-  if v_org_id is null then
-    raise exception 'No studio organization found to update subscription.';
+  select * into v_sess from public.app_sessions where token = v_token and expires_at > now();
+  if v_sess.token is null or v_sess.organization_id is null then
+    raise exception 'No studio organization found.';
   end if;
-
-  if not exists (
-    select 1 from public.organization_members
-    where organization_id = v_org_id and user_id = v_uid and role in ('owner', 'admin')
-  ) then
-    raise exception 'Only studio owners or admins can update subscription settings.';
+  if v_sess.role not in ('owner', 'admin') then
+    raise exception 'Only studio owners can update subscriptions.';
   end if;
 
   update public.organizations
-  set
-    subscription_status = p_status,
-    plan = v_clean_plan
-  where id = v_org_id;
+  set subscription_status = p_status, plan = v_clean_plan
+  where id = v_sess.organization_id;
 
-  update public.profiles
+  update public.app_users
   set account_status = case
     when p_status in ('active', 'active_trial', 'trial') then 'active'
     when p_status = 'pending_approval' then 'pending_approval'
     else account_status
   end
-  where id = v_uid;
+  where id = v_sess.user_id;
 
-  return jsonb_build_object(
-    'organization_id', v_org_id,
-    'subscription_status', p_status,
-    'plan', v_clean_plan
-  );
+  return public.app_get_session();
 end;
 $$;
 
-grant execute on function public.update_my_subscription to authenticated;
+grant execute on function public.app_update_subscription(text, text) to anon, authenticated;
 
--- 8.5 Invite team member by email ONLY (no temp password), enforcing subscription limit
-create or replace function public.invite_team_member(
+-- Create ID + Password License for a Team Member (Enforces 2 / 3 / 5 license limits)
+create or replace function public.app_create_license(
   p_email text,
+  p_full_name text,
   p_role text default 'designer',
-  p_project_id uuid default null
+  p_password text default null,
+  p_phone text default ''
 )
 returns jsonb
 language plpgsql
 security definer
-set search_path = public, pg_temp
+set search_path = public, extensions, pg_temp
 as $$
 declare
-  v_uid uuid := auth.uid();
-  v_org_id uuid;
+  v_token text := public.current_app_session_token();
+  v_sess public.app_sessions%rowtype;
   v_org public.organizations%rowtype;
-  v_inviter_name text;
   v_clean_email text := lower(trim(coalesce(p_email, '')));
   v_clean_role text := coalesce(nullif(lower(trim(p_role)), ''), 'designer');
-  v_project_name text;
-  v_team_limit integer;
-  v_used_slots integer;
-  v_invite_id uuid;
-  v_existing_user_id uuid;
-  v_existing_name text;
-  v_caller_role text;
+  v_clean_name text := trim(coalesce(p_full_name, ''));
+  v_limit integer;
+  v_active_count integer;
+  v_license_id uuid;
 begin
-  if v_uid is null then
+  if v_token is null then
     raise exception 'Authentication required.';
   end if;
-
-  if v_clean_email = '' or position('@' in v_clean_email) = 0 then
-    raise exception 'A valid email address is required.';
+  select * into v_sess from public.app_sessions where token = v_token and expires_at > now();
+  if v_sess.token is null or v_sess.organization_id is null then
+    raise exception 'Invalid workspace session.';
   end if;
-
+  if v_sess.role not in ('owner', 'admin') then
+    raise exception 'Only Studio Owners or Admins can issue team licenses.';
+  end if;
+  if v_clean_email = '' or position('@' in v_clean_email) = 0 then
+    raise exception 'Valid email address is required.';
+  end if;
+  if v_clean_name = '' then
+    v_clean_name := split_part(v_clean_email, '@', 1);
+  end if;
   if v_clean_role not in ('admin', 'designer', 'supervisor', 'member') then
     v_clean_role := 'designer';
   end if;
-
-  v_org_id := public.current_user_org_id();
-  if v_org_id is null then
-    raise exception 'No active studio workspace found.';
+  if p_password is null or length(p_password) < 6 then
+    raise exception 'License password must be at least 6 characters.';
   end if;
 
-  select role into v_caller_role
-  from public.organization_members
-  where organization_id = v_org_id and user_id = v_uid and status = 'active';
+  select * into v_org from public.organizations where id = v_sess.organization_id;
+  v_limit := public.get_plan_team_limit(v_org.plan);
 
-  if v_caller_role is null or v_caller_role not in ('owner', 'admin') then
-    raise exception 'Only studio owners or admins can invite team members.';
+  select count(*) into v_active_count
+  from public.company_licenses
+  where organization_id = v_sess.organization_id
+    and status = 'active'
+    and lower(trim(email)) <> v_clean_email;
+
+  if v_active_count >= v_limit then
+    raise exception 'License limit reached: Your % plan allows up to % team member ID & passwords. Upgrade your subscription to add more.', coalesce(v_org.plan, 'standard'), v_limit;
   end if;
 
-  select * into v_org from public.organizations where id = v_org_id;
-  select full_name into v_inviter_name from public.profiles where id = v_uid;
-
-  if p_project_id is not null then
-    select name into v_project_name
-    from public.projects
-    where id = p_project_id and organization_id = v_org_id;
-    if v_project_name is null then
-      raise exception 'Selected project does not belong to this workspace.';
-    end if;
-  end if;
-
-  v_team_limit := public.get_plan_team_limit(v_org.plan);
-
-  -- Count existing non-owner members + pending invitations (excluding re-invites for same email)
-  select
-    (select count(*) from public.organization_members
-     where organization_id = v_org_id and status = 'active' and role <> 'owner'
-       and lower(trim(email)) <> v_clean_email)
-    +
-    (select count(*) from public.team_invitations
-     where organization_id = v_org_id and status = 'pending'
-       and lower(trim(email)) <> v_clean_email)
-  into v_used_slots;
-
-  if v_used_slots >= v_team_limit then
-    raise exception 'Team limit reached: Your % plan allows up to % team member accounts. Please upgrade your subscription to invite more.', coalesce(v_org.plan, 'standard'), v_team_limit;
-  end if;
-
-  insert into public.team_invitations (
-    organization_id,
-    organization_name,
-    email,
-    role,
-    project_id,
-    project_name,
-    invited_by,
-    invited_by_name,
-    status
+  insert into public.company_licenses (
+    organization_id, email, full_name, role, phone, password_hash, status, created_by
   ) values (
-    v_org_id,
-    v_org.name,
+    v_sess.organization_id,
     v_clean_email,
+    v_clean_name,
     v_clean_role,
-    p_project_id,
-    v_project_name,
-    v_uid,
-    coalesce(v_inviter_name, 'Studio Owner'),
-    'pending'
+    coalesce(p_phone, ''),
+    extensions.crypt(p_password, extensions.gen_salt('bf')),
+    'active',
+    v_sess.user_id
   )
   on conflict (organization_id, email) do update set
+    full_name = excluded.full_name,
     role = excluded.role,
-    project_id = excluded.project_id,
-    project_name = excluded.project_name,
-    invited_by = excluded.invited_by,
-    invited_by_name = excluded.invited_by_name,
-    status = 'pending',
-    accepted_at = null
-  returning id into v_invite_id;
+    phone = excluded.phone,
+    password_hash = excluded.password_hash,
+    status = 'active'
+  returning id into v_license_id;
 
-  -- Check if invitee already has an account; if so, immediately grant membership so it shows in their top-right dropdown!
-  select u.id, coalesce(p.full_name, split_part(v_clean_email, '@', 1))
-  into v_existing_user_id, v_existing_name
-  from auth.users u
-  left join public.profiles p on p.id = u.id
-  where lower(trim(u.email)) = v_clean_email
-  limit 1;
+  -- Upsert mirror profile for task/project creator foreign keys
+  insert into public.profiles (id, organization_id, email, full_name, role, phone, account_status)
+  values (v_license_id, v_sess.organization_id, v_clean_email, v_clean_name, v_clean_role, coalesce(p_phone, ''), 'active')
+  on conflict (id) do update set
+    organization_id = v_sess.organization_id,
+    full_name = excluded.full_name,
+    role = excluded.role,
+    phone = excluded.phone,
+    account_status = 'active';
 
-  if v_existing_user_id is not null then
-    insert into public.organization_members (
-      organization_id, user_id, email, full_name, role, status, invited_by
-    ) values (
-      v_org_id, v_existing_user_id, v_clean_email, v_existing_name, v_clean_role, 'active', v_uid
-    )
-    on conflict (organization_id, user_id) do update set
-      role = excluded.role,
-      status = 'active';
-
-    update public.team_invitations
-    set status = 'accepted', accepted_at = now()
-    where id = v_invite_id;
-  end if;
+  -- Clear older sessions bound to this license so they re-login cleanly with updated pass/role
+  delete from public.app_sessions where license_id = v_license_id;
 
   return jsonb_build_object(
-    'invitation_id', v_invite_id,
-    'organization_id', v_org_id,
+    'id', v_license_id,
+    'organization_id', v_sess.organization_id,
     'organization_name', v_org.name,
-    'inviter_name', coalesce(v_inviter_name, 'Studio Owner'),
     'email', v_clean_email,
+    'full_name', v_clean_name,
     'role', v_clean_role,
-    'project_id', p_project_id,
-    'project_name', v_project_name,
-    'already_registered', (v_existing_user_id is not null),
-    'status', case when v_existing_user_id is not null then 'accepted' else 'pending' end
+    'phone', coalesce(p_phone, ''),
+    'status', 'Active',
+    'created_at', now()
   );
 end;
 $$;
 
-grant execute on function public.invite_team_member to authenticated;
+grant execute on function public.app_create_license(text, text, text, text, text) to anon, authenticated;
 
--- 8.6 Return all workspaces & projects accessible by current user (for top-right account dropdown!)
-create or replace function public.get_my_workspaces_and_projects()
+-- Fetch Owner + Active Licenses for TeamPage
+create or replace function public.app_get_org_licenses()
 returns jsonb
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $$
-declare
-  v_uid uuid := auth.uid();
-  v_active_org_id uuid;
-  v_result jsonb;
-begin
-  if v_uid is null then
-    return '[]'::jsonb;
-  end if;
-
-  -- Sync any pending email invitations first
-  perform public.sync_my_invitations();
-
-  select organization_id into v_active_org_id
-  from public.profiles where id = v_uid;
-
-  select coalesce(jsonb_agg(ws_row order by is_personal desc, created_at asc), '[]'::jsonb)
-  into v_result
-  from (
-    select
-      o.id as organization_id,
-      o.name as organization_name,
-      om.role,
-      o.plan,
-      o.subscription_status,
-      o.trial_ends_at,
-      (o.owner_user_id = v_uid) as is_personal,
-      (o.id = v_active_org_id) as is_active,
-      om.created_at,
-      coalesce((
-        select jsonb_agg(
-          jsonb_build_object(
-            'id', pr.id,
-            'name', pr.name,
-            'status', pr.status,
-            'location', pr.location,
-            'progress', pr.progress
-          )
-          order by pr.created_at desc
-        )
-        from public.projects pr
-        where pr.organization_id = o.id
-      ), '[]'::jsonb) as projects
-    from public.organization_members om
-    join public.organizations o on o.id = om.organization_id
-    where om.user_id = v_uid and om.status = 'active'
-  ) ws_row;
-
-  return v_result;
-end;
-$$;
-
-grant execute on function public.get_my_workspaces_and_projects to authenticated;
-
--- 8.7 Switch active workspace in profiles cleanly
-create or replace function public.switch_active_organization(p_target_org_id uuid)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $$
-declare
-  v_uid uuid := auth.uid();
-  v_member_role text;
-  v_org public.organizations%rowtype;
-begin
-  if v_uid is null then
-    raise exception 'Authentication required.';
-  end if;
-
-  select role into v_member_role
-  from public.organization_members
-  where organization_id = p_target_org_id
-    and user_id = v_uid
-    and status = 'active';
-
-  if v_member_role is null then
-    raise exception 'You do not have access to the selected workspace.';
-  end if;
-
-  perform set_config('app.switching_org', 'true', true);
-
-  update public.profiles
-  set
-    organization_id = p_target_org_id,
-    role = v_member_role,
-    account_status = 'active'
-  where id = v_uid;
-
-  select * into v_org from public.organizations where id = p_target_org_id;
-
-  return jsonb_build_object(
-    'organization_id', v_org.id,
-    'name', v_org.name,
-    'plan', v_org.plan,
-    'subscription_status', v_org.subscription_status,
-    'trial_ends_at', v_org.trial_ends_at,
-    'role', v_member_role
-  );
-end;
-$$;
-
-grant execute on function public.switch_active_organization to authenticated;
-
--- 8.8 Return combined active members + pending invitations for TeamPage
-create or replace function public.get_org_team_members(p_org_id uuid)
-returns jsonb
-language plpgsql
-security definer
-set search_path = public, pg_temp
-as $$
-declare
-  v_members jsonb;
-  v_invites jsonb;
-begin
-  if auth.uid() is null or not public.is_org_member(p_org_id) then
-    return '[]'::jsonb;
-  end if;
-
-  select coalesce(jsonb_agg(
-    jsonb_build_object(
-      'id', om.user_id,
-      'membership_id', om.id,
-      'organization_id', om.organization_id,
-      'full_name', coalesce(nullif(trim(p.full_name), ''), nullif(trim(om.full_name), ''), split_part(om.email, '@', 1)),
-      'email', om.email,
-      'role', om.role,
-      'phone', coalesce(p.phone, ''),
-      'avatar_url', p.avatar_url,
-      'status', 'Active',
-      'is_invite', false,
-      'created_at', om.created_at
-    )
-    order by (case when om.role = 'owner' then 0 else 1 end), om.created_at asc
-  ), '[]'::jsonb)
-  into v_members
-  from public.organization_members om
-  left join public.profiles p on p.id = om.user_id
-  where om.organization_id = p_org_id and om.status = 'active';
-
-  select coalesce(jsonb_agg(
-    jsonb_build_object(
-      'id', ti.id,
-      'organization_id', ti.organization_id,
-      'full_name', split_part(ti.email, '@', 1),
-      'email', ti.email,
-      'role', ti.role,
-      'phone', '',
-      'status', 'Invited',
-      'is_invite', true,
-      'project_id', ti.project_id,
-      'project_name', ti.project_name,
-      'created_at', ti.created_at
-    )
-    order by ti.created_at desc
-  ), '[]'::jsonb)
-  into v_invites
-  from public.team_invitations ti
-  where ti.organization_id = p_org_id and ti.status = 'pending';
-
-  return v_members || v_invites;
-end;
-$$;
-
-grant execute on function public.get_org_team_members to authenticated;
-
--- 8.9 Update member role safely
-create or replace function public.update_org_member_role(
-  p_member_user_id uuid,
-  p_new_role text
-)
-returns void
 language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
 declare
   v_org_id uuid := public.current_user_org_id();
-  v_caller_role text;
-  v_target_role text;
+  v_owners jsonb := '[]'::jsonb;
+  v_licenses jsonb := '[]'::jsonb;
 begin
-  if auth.uid() is null or v_org_id is null then
-    raise exception 'Unauthorized.';
+  if v_org_id is null then
+    return '[]'::jsonb;
   end if;
 
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', u.id,
+    'organization_id', u.organization_id,
+    'full_name', coalesce(nullif(trim(u.full_name), ''), split_part(u.email, '@', 1)),
+    'email', u.email,
+    'role', 'owner',
+    'phone', coalesce(u.phone, ''),
+    'status', 'Active',
+    'created_at', u.created_at
+  )), '[]'::jsonb)
+  into v_owners
+  from public.app_users u
+  where u.organization_id = v_org_id;
+
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', l.id,
+    'organization_id', l.organization_id,
+    'full_name', l.full_name,
+    'email', l.email,
+    'role', l.role,
+    'phone', coalesce(l.phone, ''),
+    'status', 'Active',
+    'created_at', l.created_at
+  ) order by l.created_at asc), '[]'::jsonb)
+  into v_licenses
+  from public.company_licenses l
+  where l.organization_id = v_org_id and l.status = 'active';
+
+  return v_owners || v_licenses;
+end;
+$$;
+
+grant execute on function public.app_get_org_licenses() to anon, authenticated;
+
+-- Revoke License ID & Password immediately
+create or replace function public.app_revoke_license(p_license_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_token text := public.current_app_session_token();
+  v_sess public.app_sessions%rowtype;
+begin
+  if v_token is null then raise exception 'Unauthorized.'; end if;
+  select * into v_sess from public.app_sessions where token = v_token and expires_at > now();
+  if v_sess.token is null or v_sess.role not in ('owner', 'admin') then
+    raise exception 'Only studio owners or admins can revoke team licenses.';
+  end if;
+
+  update public.company_licenses
+  set status = 'revoked'
+  where id = p_license_id and organization_id = v_sess.organization_id;
+
+  delete from public.app_sessions where license_id = p_license_id;
+end;
+$$;
+
+grant execute on function public.app_revoke_license(uuid) to anon, authenticated;
+
+-- Update Role on a License
+create or replace function public.app_update_license_role(p_license_id uuid, p_new_role text)
+returns void
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_token text := public.current_app_session_token();
+  v_sess public.app_sessions%rowtype;
+begin
+  if v_token is null then raise exception 'Unauthorized.'; end if;
+  select * into v_sess from public.app_sessions where token = v_token and expires_at > now();
+  if v_sess.token is null or v_sess.role not in ('owner', 'admin') then
+    raise exception 'Only owners or admins can change team roles.';
+  end if;
   if p_new_role not in ('admin', 'designer', 'supervisor', 'member') then
     raise exception 'Invalid role specified.';
   end if;
 
-  select role into v_caller_role
-  from public.organization_members
-  where organization_id = v_org_id and user_id = auth.uid() and status = 'active';
-
-  if v_caller_role is null or v_caller_role not in ('owner', 'admin') then
-    raise exception 'Only studio owners and admins can change member roles.';
-  end if;
-
-  select role into v_target_role
-  from public.organization_members
-  where organization_id = v_org_id and user_id = p_member_user_id;
-
-  if v_target_role = 'owner' then
-    raise exception 'Primary Owner role cannot be reassigned.';
-  end if;
-
-  update public.organization_members
+  update public.company_licenses
   set role = p_new_role
-  where organization_id = v_org_id and user_id = p_member_user_id;
+  where id = p_license_id and organization_id = v_sess.organization_id;
 
-  perform set_config('app.switching_org', 'true', true);
-  update public.profiles
-  set role = p_new_role
-  where id = p_member_user_id and organization_id = v_org_id;
+  update public.profiles set role = p_new_role where id = p_license_id;
+  update public.app_sessions set role = p_new_role where license_id = p_license_id;
 end;
 $$;
 
-grant execute on function public.update_org_member_role to authenticated;
+grant execute on function public.app_update_license_role(uuid, text) to anon, authenticated;
 
--- 8.10 Remove team member OR revoke pending invite
-create or replace function public.remove_team_member_or_invite(
-  p_target_id uuid,
-  p_is_invite boolean default false
-)
+-- Change own password (scoped cleanly to active owner or license account)
+create or replace function public.app_change_password(p_new_password text)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions, pg_temp
+as $$
+declare
+  v_token text := public.current_app_session_token();
+  v_sess public.app_sessions%rowtype;
+begin
+  if v_token is null then raise exception 'Unauthorized.'; end if;
+  if p_new_password is null or length(p_new_password) < 6 then
+    raise exception 'Password must be at least 6 characters.';
+  end if;
+  select * into v_sess from public.app_sessions where token = v_token and expires_at > now();
+  if v_sess.token is null then raise exception 'Session expired.'; end if;
+
+  if v_sess.account_type = 'license' then
+    update public.company_licenses
+    set password_hash = extensions.crypt(p_new_password, extensions.gen_salt('bf'))
+    where id = v_sess.license_id;
+  else
+    update public.app_users
+    set password_hash = extensions.crypt(p_new_password, extensions.gen_salt('bf'))
+    where id = v_sess.user_id;
+  end if;
+end;
+$$;
+
+grant execute on function public.app_change_password(text) to anon, authenticated;
+
+-- Logout current session
+create or replace function public.app_logout()
 returns void
 language plpgsql
 security definer
 set search_path = public, pg_temp
 as $$
 declare
-  v_org_id uuid := public.current_user_org_id();
-  v_caller_role text;
-  v_target_role text;
-  v_target_email text;
-  v_personal_org uuid;
+  v_token text := public.current_app_session_token();
 begin
-  if auth.uid() is null or v_org_id is null then
-    raise exception 'Unauthorized.';
+  if v_token is not null then
+    delete from public.app_sessions where token = v_token;
   end if;
-
-  select role into v_caller_role
-  from public.organization_members
-  where organization_id = v_org_id and user_id = auth.uid() and status = 'active';
-
-  if v_caller_role is null or v_caller_role not in ('owner', 'admin') then
-    raise exception 'Only studio owners and admins can remove team members.';
-  end if;
-
-  if p_is_invite then
-    delete from public.team_invitations
-    where id = p_target_id and organization_id = v_org_id;
-    return;
-  end if;
-
-  select role, email into v_target_role, v_target_email
-  from public.organization_members
-  where organization_id = v_org_id and user_id = p_target_id;
-
-  if v_target_role = 'owner' then
-    raise exception 'Primary Owner cannot be removed.';
-  end if;
-
-  delete from public.organization_members
-  where organization_id = v_org_id and user_id = p_target_id;
-
-  if v_target_email is not null then
-    delete from public.team_invitations
-    where organization_id = v_org_id and lower(trim(email)) = lower(trim(v_target_email));
-  end if;
-
-  -- If the removed user's currently selected workspace was this org, switch them back to their personal org (or null)
-  select personal_organization_id into v_personal_org
-  from public.profiles where id = p_target_id;
-
-  perform set_config('app.switching_org', 'true', true);
-  update public.profiles
-  set
-    organization_id = case when organization_id = v_org_id then v_personal_org else organization_id end,
-    role = case when organization_id = v_org_id and v_personal_org is not null then 'owner' else role end
-  where id = p_target_id;
 end;
 $$;
 
-grant execute on function public.remove_team_member_or_invite to authenticated;
--- <<< END MIGRATION: 20261129_multi_workspace_invites.sql
+grant execute on function public.app_logout() to anon, authenticated;
 
+-- Admin Portal (/login-admin passcode 1221) RPCs (works with zero service_role key!)
+create or replace function public.app_admin_list_users(p_passcode text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+begin
+  if trim(coalesce(p_passcode, '')) <> '1221' then
+    raise exception 'Invalid admin passcode.';
+  end if;
+
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', u.id,
+      'email', u.email,
+      'fullName', u.full_name,
+      'studioName', coalesce(o.name, u.studio_name),
+      'phone', coalesce(u.phone, ''),
+      'city', coalesce(o.city, u.city, ''),
+      'businessType', coalesce(u.business_type, ''),
+      'emailVerified', u.email_verified,
+      'status', case
+        when o.subscription_status = 'trial' then 'active_trial'
+        else coalesce(o.subscription_status, u.account_status)
+      end,
+      'plan', coalesce(o.plan, 'standard'),
+      'trialEndsAt', o.trial_ends_at,
+      'registeredAt', u.created_at,
+      'organizationId', u.organization_id
+    ) order by u.created_at desc)
+    from public.app_users u
+    left join public.organizations o on o.id = u.organization_id
+  ), '[]'::jsonb);
+end;
+$$;
+
+grant execute on function public.app_admin_list_users(text) to anon, authenticated;
+
+create or replace function public.app_admin_action(
+  p_passcode text,
+  p_action text,
+  p_user_id uuid,
+  p_plan text default 'standard'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
+declare
+  v_user public.app_users%rowtype;
+  v_trial_end timestamptz := now() + interval '7 days';
+  v_clean_plan text := coalesce(nullif(lower(trim(p_plan)), ''), 'standard');
+begin
+  if trim(coalesce(p_passcode, '')) <> '1221' then
+    raise exception 'Invalid admin passcode.';
+  end if;
+
+  select * into v_user from public.app_users where id = p_user_id;
+  if v_user.id is null then
+    raise exception 'User record not found.';
+  end if;
+
+  if p_action = 'approve_trial' then
+    if v_user.organization_id is not null then
+      update public.organizations
+      set subscription_status = 'active_trial', trial_started_at = now(), trial_ends_at = v_trial_end, plan = v_clean_plan
+      where id = v_user.organization_id;
+    end if;
+    update public.app_users set account_status = 'active' where id = p_user_id;
+    return jsonb_build_object('success', true, 'status', 'active_trial', 'trialEndsAt', v_trial_end, 'email', v_user.email, 'fullName', v_user.full_name, 'studioName', v_user.studio_name);
+  elsif p_action = 'activate_subscription' then
+    if v_user.organization_id is not null then
+      update public.organizations set subscription_status = 'active', plan = v_clean_plan where id = v_user.organization_id;
+    end if;
+    update public.app_users set account_status = 'active' where id = p_user_id;
+    return jsonb_build_object('success', true, 'status', 'active', 'plan', v_clean_plan);
+  elsif p_action = 'reject' then
+    if v_user.organization_id is not null then
+      update public.organizations set subscription_status = 'rejected' where id = v_user.organization_id;
+    end if;
+    update public.app_users set account_status = 'rejected' where id = p_user_id;
+    return jsonb_build_object('success', true, 'status', 'rejected');
+  elsif p_action = 'delete' then
+    delete from public.app_sessions where user_id = p_user_id;
+    delete from public.app_users where id = p_user_id;
+    return jsonb_build_object('success', true);
+  end if;
+
+  raise exception 'Unknown admin action.';
+end;
+$$;
+
+grant execute on function public.app_admin_action(text, text, uuid, text) to anon, authenticated;
+-- <<< END MIGRATION: 20261129_license_auth_system.sql
+
+-- Refresh PostgREST schema cache automatically
+NOTIFY pgrst, 'reload schema';

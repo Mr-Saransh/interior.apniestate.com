@@ -1,10 +1,10 @@
 // ==============================================================================
-// APNI ESTATE INTERIORS - EMAIL-ONLY TEAM INVITATION MODAL
-// Sends invitation email via Zoho SMTP (no temporary passwords).
-// Enforces plan team limits:
-// - Standard / Trial: max 2 accounts
-// - Professional: max 3 accounts
-// - Prime: max 5 accounts
+// APNI ESTATE INTERIORS - CREATE TEAM LICENSE (ID & PASSWORD) MODAL
+// Admin creates an Email ID + 8-char Password directly for a team member.
+// Enforces plan license caps:
+// - Standard / Trial: max 2 licenses
+// - Professional: max 3 licenses
+// - Prime: max 5 licenses
 // ==============================================================================
 
 import React, { useState } from 'react';
@@ -14,18 +14,23 @@ import { UserRole } from '../../types';
 import {
   getPlanTeamLimit,
   getPlanDisplayName,
-  getNextPlanUpgrade
+  getNextPlanUpgrade,
+  generate8CharPassword
 } from '../../utils/teamLimits';
 import {
   X,
   UserPlus,
   Mail,
+  User,
+  KeyRound,
+  Phone,
   ShieldCheck,
   CheckCircle2,
   AlertCircle,
   ArrowRight,
-  FolderKanban,
-  Send
+  RefreshCw,
+  Copy,
+  Check
 } from 'lucide-react';
 
 interface AddTeamMemberModalProps {
@@ -34,19 +39,25 @@ interface AddTeamMemberModalProps {
 }
 
 export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, onClose }) => {
-  const { inviteTeamMember, teamMembers, projects, setIsPricingModalOpen } = useApp();
+  const { createTeamLicense, teamMembers, setIsPricingModalOpen } = useApp();
   const { organization, currentUser, profile, isDemoMode } = useAuth();
 
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('designer');
-  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [phone, setPhone] = useState('');
+  const [password, setPassword] = useState(() => generate8CharPassword());
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [successInfo, setSuccessInfo] = useState<{
     email: string;
+    fullName: string;
+    password: string;
     role: string;
-    alreadyRegistered: boolean;
+    studioName: string;
+    emailSent: boolean;
     message: string;
   } | null>(null);
 
@@ -57,77 +68,107 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
   const planName = getPlanDisplayName(currentPlan);
   const nextUpgrade = getNextPlanUpgrade(currentPlan);
 
-  // Count active non-owner members + pending invites against plan quota
   const usedTeamSlots = teamMembers.filter(
     (m) => m.role !== 'owner' && m.id !== profile?.id && m.id !== currentUser?.id
   ).length;
   const isLimitReached = !isDemoMode && usedTeamSlots >= planLimit;
 
+  const handleRegenerate = () => {
+    setPassword(generate8CharPassword());
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isLimitReached) return;
 
+    const cleanName = fullName.trim();
     const cleanEmail = email.trim().toLowerCase();
+    const cleanPass = password.trim();
+
+    if (!cleanName) {
+      setError('Please enter the team member’s full name.');
+      return;
+    }
     if (!cleanEmail || !cleanEmail.includes('@')) {
       setError('Please enter a valid email address.');
       return;
     }
-
     if (cleanEmail === currentUser?.email?.toLowerCase()) {
-      setError('You are already part of this workspace.');
+      setError('You are already the Studio Owner for this company.');
+      return;
+    }
+    if (cleanPass.length < 6) {
+      setError('Password must be at least 6 characters.');
       return;
     }
 
     setLoading(true);
     setError(null);
 
-    const chosenProject = projects.find((p) => p.id === selectedProjectId);
-
     try {
-      const res = await inviteTeamMember({
+      const res = await createTeamLicense({
         email: cleanEmail,
+        fullName: cleanName,
         role,
-        projectId: chosenProject?.id || null,
-        projectName: chosenProject?.name || null
+        password: cleanPass,
+        phone: phone.trim() || undefined
       });
 
       setSuccessInfo({
-        email: cleanEmail,
-        role,
-        alreadyRegistered: res.alreadyRegistered,
+        email: res.email,
+        fullName: res.fullName,
+        password: res.password,
+        role: res.role,
+        studioName: res.studioName,
+        emailSent: res.emailSent,
         message: res.message
       });
     } catch (err: any) {
-      setError(err?.message || 'Failed to send invitation.');
+      setError(err?.message || 'Could not create team member license.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleClose = () => {
+  const handleCopyCredentials = () => {
+    if (!successInfo) return;
+    const text = `Company: ${successInfo.studioName}\nURL: https://interior.apniestate.com\nLogin ID: ${successInfo.email}\nPassword: ${successInfo.password}`;
+    navigator.clipboard.writeText(text).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const resetForm = () => {
+    setFullName('');
     setEmail('');
+    setPhone('');
     setRole('designer');
-    setSelectedProjectId('');
+    setPassword(generate8CharPassword());
     setError(null);
+    setCopied(false);
     setSuccessInfo(null);
+  };
+
+  const handleClose = () => {
+    resetForm();
     onClose();
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
       <div
-        className="bg-white rounded-3xl shadow-2xl border border-slate-100 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]"
+        className="bg-white rounded-3xl shadow-2xl border border-slate-100 w-full max-w-lg overflow-hidden flex flex-col max-h-[92vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+        <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shadow-sm">
               <UserPlus className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-slate-900">Invite Team Member</h2>
-              <p className="text-xs text-slate-500">Add a collaborator simply using their email</p>
+              <h2 className="text-base font-bold text-slate-900">Create Team ID &amp; Password</h2>
+              <p className="text-xs text-slate-500">Issue a direct login license — no payment needed for teammates</p>
             </div>
           </div>
           <button
@@ -146,11 +187,11 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
               <div className="flex items-center gap-2">
                 <span className="font-bold text-slate-800">{planName}</span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                  {usedTeamSlots} of {planLimit} Team Seats
+                  {usedTeamSlots} of {planLimit} Licenses
                 </span>
               </div>
               <span className={`text-[11px] font-bold ${isLimitReached ? 'text-amber-600' : 'text-emerald-600'}`}>
-                {isLimitReached ? 'Quota Reached' : `${Math.max(0, planLimit - usedTeamSlots)} Slot${planLimit - usedTeamSlots === 1 ? '' : 's'} Left`}
+                {isLimitReached ? 'License Cap Reached' : `${Math.max(0, planLimit - usedTeamSlots)} Slot${planLimit - usedTeamSlots === 1 ? '' : 's'} Left`}
               </span>
             </div>
 
@@ -164,47 +205,60 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
             </div>
 
             <div className="flex items-center justify-between text-[11px] text-slate-400 pt-0.5">
-              <span>Standard: 2 max</span>
-              <span>Pro: 3 max</span>
-              <span>Prime: 5 max</span>
+              <span>Standard: 2 licenses</span>
+              <span>Professional: 3 licenses</span>
+              <span>Prime: 5 licenses</span>
             </div>
           </div>
 
           {successInfo ? (
-            <div className="space-y-5 py-2 animate-fadeIn text-center">
-              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center mx-auto shadow-sm">
-                <CheckCircle2 className="w-6 h-6" />
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="text-base font-bold text-slate-900">Invitation Sent!</h3>
-                <p className="text-xs text-slate-600 max-w-sm mx-auto leading-relaxed">
+            <div className="space-y-4 py-1 animate-fadeIn">
+              <div className="text-center space-y-1.5">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center mx-auto shadow-sm">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <h3 className="text-base font-bold text-slate-900">Member License Active!</h3>
+                <p className="text-xs text-slate-600 max-w-sm mx-auto">
                   {successInfo.message}
                 </p>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100 text-xs text-blue-900 text-left space-y-1">
-                <div className="font-bold">How they access your workspace:</div>
-                {successInfo.alreadyRegistered ? (
-                  <p className="text-[11px] text-blue-800 leading-relaxed">
-                    <strong>{successInfo.email}</strong> already has an account — this project is now available in their <strong>top-right profile dropdown</strong> immediately upon sign in!
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-blue-800 leading-relaxed">
-                    They simply click the link in their email to <strong>create their own account with Email OTP</strong>. Once signed in, this workspace opens automatically from their top-right profile menu.
-                  </p>
-                )}
-              </div>
-
-              <div className="flex items-center gap-3 pt-2">
+              <div className="p-4 rounded-2xl bg-slate-900 text-slate-100 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                  <span className="font-bold text-blue-300">{successInfo.studioName}</span>
+                  <span className="uppercase text-[10px] font-bold bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded">
+                    {successInfo.role}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">Login ID:</span>
+                  <span className="font-mono font-bold text-white">{successInfo.email}</span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">Password:</span>
+                  <span className="font-mono font-bold text-amber-300 text-sm tracking-wider">{successInfo.password}</span>
+                </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSuccessInfo(null);
-                    setEmail('');
-                  }}
+                  onClick={handleCopyCredentials}
+                  className="w-full mt-2 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                >
+                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copied ? 'Copied ID & Password!' : 'Copy Credentials'}</span>
+                </button>
+              </div>
+
+              <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100 text-[11px] text-blue-900 leading-relaxed">
+                <strong>{successInfo.fullName}</strong> can sign in immediately without any payment or approval gate. You can revoke this ID &amp; password anytime from Team Settings.
+              </div>
+
+              <div className="flex items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={resetForm}
                   className="flex-1 py-2.5 px-4 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
                 >
-                  Invite Another Email
+                  Create Another ID
                 </button>
                 <button
                   type="button"
@@ -221,9 +275,9 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
                 <AlertCircle className="w-6 h-6" />
               </div>
               <div className="space-y-1">
-                <h3 className="text-sm font-bold text-amber-900">Team Account Limit Reached</h3>
+                <h3 className="text-sm font-bold text-amber-900">Team License Limit Reached</h3>
                 <p className="text-xs text-amber-800 leading-relaxed max-w-sm mx-auto">
-                  Your current <strong>{planName}</strong> allows up to <strong>{planLimit} team accounts</strong>.
+                  Your current <strong>{planName}</strong> includes up to <strong>{planLimit} team licenses</strong>. Revoke an unused license or upgrade your plan to add more.
                 </p>
               </div>
 
@@ -231,7 +285,7 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
                 <div className="bg-white p-3.5 rounded-xl border border-amber-200 text-xs text-slate-700 flex items-center justify-between">
                   <div className="text-left">
                     <span className="font-bold text-slate-900 block">Upgrade to {nextUpgrade.nextPlan}</span>
-                    <span className="text-slate-500 text-[11px]">Unlocks up to {nextUpgrade.nextLimit} team accounts</span>
+                    <span className="text-slate-500 text-[11px]">Unlocks {nextUpgrade.nextLimit} licenses &amp; {nextUpgrade.nextProjectLimit} projects</span>
                   </div>
                   <button
                     type="button"
@@ -256,7 +310,7 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
               </button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className="space-y-3.5">
               {error && (
                 <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
                   <AlertCircle className="w-4 h-4 shrink-0 text-red-500 mt-0.5" />
@@ -264,24 +318,79 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
                 </div>
               )}
 
-              {/* Email ONLY */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <User className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Member Full Name *</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    placeholder="e.g. Riya Kapoor"
+                    className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 transition-colors"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                    <Phone className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Phone (Optional)</span>
+                  </label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="+91 98201 00000"
+                    className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 transition-colors"
+                  />
+                </div>
+              </div>
+
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                   <Mail className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Collaborator Email Address *</span>
+                  <span>Login ID (Email Address) *</span>
                 </label>
                 <input
                   type="email"
                   required
-                  autoFocus
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="teammate@studio.com"
-                  className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors"
+                  className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 transition-colors"
                 />
               </div>
 
-              {/* Workspace Role */}
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-slate-400" />
+                  <span>8-Character Password *</span>
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    minLength={6}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="flex-1 px-3.5 py-2.5 text-xs font-mono font-bold tracking-wider rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleRegenerate}
+                    className="px-3 py-2 text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0"
+                    title="Generate new 8-character password"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Regenerate</span>
+                  </button>
+                </div>
+              </div>
+
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-slate-400" />
@@ -290,7 +399,7 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value as UserRole)}
-                  className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors bg-white font-semibold text-slate-800 cursor-pointer"
+                  className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 bg-white font-semibold text-slate-800 cursor-pointer"
                 >
                   <option value="designer">Interior Designer (Projects, BOQ &amp; Plans)</option>
                   <option value="supervisor">Site Supervisor (Site Logs, Materials &amp; Photos)</option>
@@ -299,33 +408,11 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
                 </select>
               </div>
 
-              {/* Optional Project Highlight */}
-              {projects.length > 0 && (
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                    <FolderKanban className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Project Focus (Optional)</span>
-                  </label>
-                  <select
-                    value={selectedProjectId}
-                    onChange={(e) => setSelectedProjectId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors bg-white font-semibold text-slate-800 cursor-pointer"
-                  >
-                    <option value="">All Projects in {organization?.name || 'Studio'}</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
               <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100 text-[11px] text-blue-900 leading-relaxed">
-                We email an invitation link to this address. They set their own account &amp; password (or use their existing account) and select this project directly from their top-right profile menu.
+                This member can sign in directly at <strong>interior.apniestate.com</strong> — no subscription payment required. Even if another studio uses the same email, different passwords open each studio cleanly (or let them choose if passwords match).
               </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={handleClose}
@@ -341,12 +428,12 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
                   {loading ? (
                     <>
                       <div className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                      <span>Sending Invite...</span>
+                      <span>Creating License...</span>
                     </>
                   ) : (
                     <>
-                      <Send className="w-3.5 h-3.5" />
-                      <span>Send Email Invitation</span>
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Create ID &amp; Email Credentials</span>
                     </>
                   )}
                 </button>

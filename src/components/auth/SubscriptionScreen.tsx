@@ -192,7 +192,7 @@ export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
                 </div>
                 <div className="text-xs font-semibold text-slate-500 mt-0.5">Per Month</div>
                 <div className="mt-3 py-1 px-3 rounded-full bg-blue-50 border border-blue-200 text-[#1D4ED8] text-xs font-bold inline-block">
-                  Manage up to 1 PROJECT
+                  Manage up to 2 PROJECTS
                 </div>
               </div>
 
@@ -258,7 +258,7 @@ export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
                 </div>
                 <div className="text-xs font-semibold text-slate-500 mt-0.5">Per Month</div>
                 <div className="mt-3 py-1 px-3 rounded-full bg-blue-50 border border-blue-200 text-[#1D4ED8] text-xs font-bold inline-block">
-                  Manage up to 3 PROJECTS
+                  Manage up to 5 PROJECTS
                 </div>
               </div>
 

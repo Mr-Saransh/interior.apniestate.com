@@ -1,31 +1,61 @@
 // ==============================================================================
-// APNI ESTATE INTERIORS - AUTHENTICATION & MULTI-WORKSPACE CONTEXT
-// Real Supabase Auth + Zoho SMTP OTP verification + Multi-Organization switching.
-// Dedicated Demo Account: apni@gmail.com / admin123 (100% isolated from real DB).
+// APNI ESTATE INTERIORS - LICENSE-BASED MULTI-COMPANY AUTHENTICATION CONTEXT
+// Supports:
+// 1. Studio Owner registration (strict 6-digit Zoho OTP verified via backend)
+// 2. Company-issued Member ID & Password licenses (2 / 3 / 5 per plan)
+// 3. Same email across multiple companies (different pass -> direct workspace;
+//    same pass -> "Choose Company" picker + top-right company/project switcher)
+// 4. Instant license revocation & isolated Demo Account (apni@gmail.com / admin123)
 // ==============================================================================
 
 import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
-import { User, Session } from '@supabase/supabase-js';
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import {
+  supabase,
+  isSupabaseConfigured,
+  getAppSessionToken,
+  setAppSessionToken
+} from '../lib/supabase';
 import {
   Profile,
   Organization,
   SubscriptionStatus,
-  PlanTier,
-  AccessibleWorkspace
+  AccessibleWorkspace,
+  UserRole,
+  PlanTier
 } from '../types';
 import { userService, RegisteredUser, DEMO_USER_RECORD } from '../services/userService';
 import { otpService } from '../services/otpService';
-import { teamService } from '../services/teamService';
+
+export interface MatchedCompanyOption {
+  company_id: string;
+  company_name: string;
+  role: UserRole;
+  account_type: 'owner' | 'license';
+  plan?: string;
+  subscription_status?: string;
+}
+
+export interface SignInResult {
+  requiresCompanySelection: boolean;
+  companies: MatchedCompanyOption[];
+}
+
+export interface AppAuthUser {
+  id: string;
+  email: string;
+  account_type: 'owner' | 'license';
+  created_at: string;
+}
 
 interface AuthContextType {
-  user: User | null;
-  session: Session | null;
+  user: AppAuthUser | null;
+  session: { access_token: string } | null;
   profile: Profile | null;
   organization: Organization | null;
   currentUser: RegisteredUser | null;
   accessibleWorkspaces: AccessibleWorkspace[];
   hasPersonalOrganization: boolean;
+  accountType: 'owner' | 'license';
   supabaseSchemaMissing: boolean;
   loading: boolean;
   isAuthenticated: boolean;
@@ -37,20 +67,18 @@ interface AuthContextType {
   isTrialExpired: boolean;
   daysRemaining: number;
 
-  // Strict Auth Operations
-  signIn: (email: string, password: string) => Promise<void>;
+  // Auth Operations
+  signIn: (email: string, password: string, preferredOrgId?: string) => Promise<SignInResult>;
   completeSignUpWithOtp: (params: {
     email: string;
     password: string;
     otpCode: string;
   }) => Promise<{ hasPendingInvitations: boolean; invitedStudioName?: string | null }>;
-  signInWithVerifiedOtp: (email: string, otpCode: string) => Promise<void>;
   signOut: () => Promise<void>;
   changePassword: (newPassword: string) => Promise<void>;
   refreshProfile: () => Promise<void>;
 
-  // Onboarding & Multi-Workspace Actions
-  completeInvitedProfile: (params: { fullName: string; phone?: string }) => Promise<void>;
+  // Onboarding & Multi-Company Switching
   completeStudioProfile: (params: {
     studioName: string;
     fullName: string;
@@ -101,11 +129,12 @@ function mapDbSubStatus(raw?: string | null, trialEndsAt?: string | null): Subsc
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [isDemoMode, setIsDemoModeState] = useState<boolean>(() => userService.isDemoSessionActive());
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<AppAuthUser | null>(null);
+  const [sessionToken, setSessionTokenState] = useState<string | null>(() => getAppSessionToken());
   const [profile, setProfile] = useState<Profile | null>(null);
   const [organization, setOrganization] = useState<Organization | null>(null);
   const [accessibleWorkspaces, setAccessibleWorkspaces] = useState<AccessibleWorkspace[]>([]);
+  const [accountType, setAccountType] = useState<'owner' | 'license'>('owner');
   const [supabaseSchemaMissing, setSupabaseSchemaMissing] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -114,20 +143,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setIsDemoModeState(mode);
   }, []);
 
+  const clearAuthState = useCallback(() => {
+    setUser(null);
+    setSessionTokenState(null);
+    setProfile(null);
+    setOrganization(null);
+    setAccessibleWorkspaces([]);
+    setAccountType('owner');
+  }, []);
+
   const applyDemoSession = useCallback(() => {
+    setAppSessionToken(null);
     setIsDemoMode(true);
+    setSessionTokenState(null);
+    setAccountType('owner');
     setUser({
       id: DEMO_USER_RECORD.id,
       email: DEMO_USER_RECORD.email,
-      user_metadata: {
-        full_name: DEMO_USER_RECORD.fullName,
-        studio_name: DEMO_USER_RECORD.studioName
-      },
-      app_metadata: {},
-      aud: 'authenticated',
+      account_type: 'owner',
       created_at: DEMO_USER_RECORD.registeredAt
-    } as User);
-    setSession(null);
+    });
     setProfile({
       id: DEMO_USER_RECORD.id,
       organization_id: 'org-demo-1',
@@ -166,116 +201,102 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSupabaseSchemaMissing(false);
   }, [setIsDemoMode]);
 
-  const clearAuthState = useCallback(() => {
-    setUser(null);
-    setSession(null);
-    setProfile(null);
-    setOrganization(null);
-    setAccessibleWorkspaces([]);
+  const applySessionPayload = useCallback((data: any, activeToken: string) => {
+    const type: 'owner' | 'license' = data.account_type === 'license' ? 'license' : 'owner';
+    const nowIso = new Date().toISOString();
+    const orgPayload = data.organization || null;
+
+    const mappedOrg: Organization | null = orgPayload
+      ? {
+          id: orgPayload.id,
+          name: orgPayload.name || 'Apni Estate Studio',
+          subscription_status: (orgPayload.subscription_status || 'active') as SubscriptionStatus,
+          trial_started_at: orgPayload.trial_started_at || nowIso,
+          trial_ends_at: orgPayload.trial_ends_at || new Date(Date.now() + 7 * 86400000).toISOString(),
+          plan: (orgPayload.plan || 'standard') as PlanTier,
+          city: orgPayload.city || data.city || '',
+          gst_number: orgPayload.gst_number || undefined,
+          address: orgPayload.address || undefined,
+          company_email: orgPayload.company_email || undefined,
+          company_phone: orgPayload.company_phone || undefined,
+          website: orgPayload.website || undefined,
+          currency: orgPayload.currency || 'INR',
+          financial_year_start: orgPayload.financial_year_start || undefined,
+          created_at: nowIso,
+          updated_at: nowIso
+        }
+      : null;
+
+    const mappedProfile: Profile = {
+      id: data.user_id,
+      organization_id: mappedOrg?.id || '',
+      personal_organization_id: type === 'owner' ? mappedOrg?.id || null : null,
+      email: data.email || '',
+      full_name: data.full_name || data.email?.split('@')[0] || 'Studio User',
+      studio_name: mappedOrg?.name || '',
+      city: data.city || mappedOrg?.city || '',
+      business_type: data.business_type || '',
+      role: (data.role || (type === 'owner' ? 'owner' : 'designer')) as UserRole,
+      account_status: data.account_status || 'pending_profile',
+      phone: data.phone || '',
+      created_at: nowIso,
+      updated_at: nowIso
+    };
+
+    const workspaces: AccessibleWorkspace[] = Array.isArray(data.companies)
+      ? data.companies.map((c: any) => ({
+          organization_id: c.organization_id,
+          organization_name: c.organization_name,
+          role: (c.role || 'member') as UserRole,
+          plan: (c.plan || 'standard') as PlanTier,
+          subscription_status: (c.subscription_status || 'active') as SubscriptionStatus,
+          trial_ends_at: c.trial_ends_at,
+          is_personal: Boolean(c.is_personal),
+          is_active: Boolean(c.is_active),
+          projects: Array.isArray(c.projects) ? c.projects : []
+        }))
+      : [];
+
+    setAccountType(type);
+    setSessionTokenState(activeToken);
+    setUser({
+      id: data.user_id,
+      email: data.email || '',
+      account_type: type,
+      created_at: nowIso
+    });
+    setProfile(mappedProfile);
+    setOrganization(mappedOrg);
+    setAccessibleWorkspaces(workspaces);
+    setSupabaseSchemaMissing(false);
   }, []);
 
-  const loadSupabaseContext = useCallback(async (authUser: User) => {
-    if (!isSupabaseConfigured) return;
-
-    // Demo isolation check: apni@gmail.com only runs in Demo mode
-    if (authUser.email?.toLowerCase() === 'apni@gmail.com') {
-      applyDemoSession();
+  const loadAppSession = useCallback(async () => {
+    const token = getAppSessionToken();
+    if (!isSupabaseConfigured || !token) {
+      clearAuthState();
       return;
     }
 
-    setSupabaseSchemaMissing(false);
-
-    // 1. Sync any pending email invitations for this authenticated user
-    const { error: syncErr } = await supabase.rpc('sync_my_invitations');
-    if (syncErr && isMissingSchemaError(syncErr)) {
-      setSupabaseSchemaMissing(true);
-      setProfile({
-        id: authUser.id,
-        organization_id: '',
-        email: authUser.email,
-        full_name: authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || '',
-        role: 'member',
-        account_status: 'pending_profile',
-        created_at: authUser.created_at,
-        updated_at: authUser.created_at
-      });
-      setOrganization(null);
-      setAccessibleWorkspaces([]);
-      return;
-    }
-
-    // 2. Fetch profile
-    const { data: profData, error: profErr } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('id', authUser.id)
-      .maybeSingle();
-
-    if (profErr && isMissingSchemaError(profErr)) {
-      setSupabaseSchemaMissing(true);
-      return;
-    }
-
-    // 3. Fetch all accessible workspaces & projects (personal + invited!)
-    const { workspaces, schemaMissing } = await teamService.getMyWorkspacesAndProjects();
-    if (schemaMissing) {
-      setSupabaseSchemaMissing(true);
-    }
-    setAccessibleWorkspaces(workspaces);
-
-    let activeProf = profData as Profile | null;
-
-    // 4. Fetch active organization record
-    let activeOrg: Organization | null = null;
-    const targetOrgId = activeProf?.organization_id || workspaces[0]?.organization_id;
-
-    if (targetOrgId) {
-      const { data: orgData } = await supabase
-        .from('organizations')
-        .select('*')
-        .eq('id', targetOrgId)
-        .maybeSingle();
-
-      if (orgData) {
-        activeOrg = orgData as Organization;
+    const { data, error } = await supabase.rpc('app_get_session');
+    if (error) {
+      if (isMissingSchemaError(error)) {
+        setSupabaseSchemaMissing(true);
       } else {
-        const wsFallback = workspaces.find((w) => w.organization_id === targetOrgId);
-        if (wsFallback) {
-          activeOrg = {
-            id: wsFallback.organization_id,
-            name: wsFallback.organization_name,
-            subscription_status: wsFallback.subscription_status || 'active',
-            trial_started_at: new Date().toISOString(),
-            trial_ends_at: wsFallback.trial_ends_at || new Date(Date.now() + 7 * 86400000).toISOString(),
-            plan: wsFallback.plan || 'standard',
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-          };
-        }
+        console.warn('[AuthContext.loadAppSession] RPC error:', error.message);
       }
+      clearAuthState();
+      return;
     }
 
-    // Check if an invited user still has 'pending_profile' vs already set up their name
-    const hasActiveInvitedWs = workspaces.some(
-      (w) => !w.is_personal && ['active', 'active_trial', 'trial'].includes((w.subscription_status || '').toLowerCase())
-    );
-
-    if (!activeProf) {
-      activeProf = {
-        id: authUser.id,
-        organization_id: activeOrg?.id || '',
-        email: authUser.email,
-        full_name: authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || '',
-        role: (workspaces[0]?.role || 'member') as any,
-        account_status: hasActiveInvitedWs ? 'pending_profile' : 'pending_profile',
-        created_at: authUser.created_at,
-        updated_at: authUser.created_at
-      };
+    if (!data?.valid) {
+      setAppSessionToken(null);
+      clearAuthState();
+      return;
     }
 
-    setProfile(activeProf);
-    setOrganization(activeOrg);
-  }, [applyDemoSession]);
+    applySessionPayload(data, token);
+  }, [applySessionPayload, clearAuthState]);
 
   // Bootstrap Session
   useEffect(() => {
@@ -287,23 +308,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (mounted) applyDemoSession();
           return;
         }
-
-        if (!isSupabaseConfigured) {
-          return;
-        }
-
-        const { data: { session: currentSession } } = await supabase.auth.getSession();
-        if (!mounted) return;
-
-        if (currentSession?.user) {
-          setSession(currentSession);
-          setUser(currentSession.user);
-          await loadSupabaseContext(currentSession.user);
-        } else {
-          clearAuthState();
+        if (mounted && getAppSessionToken()) {
+          await loadAppSession();
         }
       } catch (err) {
-        console.error('[AuthContext] Init error:', err);
+        console.warn('[AuthContext] Session bootstrap failed:', err);
       } finally {
         if (mounted) setLoading(false);
       }
@@ -311,66 +320,49 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     initAuth();
 
-    if (!isSupabaseConfigured) return;
-
-    const { data: authSub } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
-      if (!mounted) return;
-      if (userService.isDemoSessionActive()) return;
-
-      if (event === 'SIGNED_OUT' || !nextSession?.user) {
-        clearAuthState();
-        setLoading(false);
-        return;
+    // Refresh session on tab focus so revoked team licenses sign out immediately
+    const onFocus = () => {
+      if (!userService.isDemoSessionActive() && getAppSessionToken()) {
+        loadAppSession().catch(() => {});
       }
-
-      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
-        setSession(nextSession);
-        setUser(nextSession.user);
-        await loadSupabaseContext(nextSession.user);
-        setLoading(false);
-      }
-    });
+    };
+    window.addEventListener('focus', onFocus);
 
     return () => {
       mounted = false;
-      authSub?.subscription?.unsubscribe();
+      window.removeEventListener('focus', onFocus);
     };
-  }, [applyDemoSession, clearAuthState, loadSupabaseContext]);
-
-  const refreshWorkspaces = useCallback(async () => {
-    if (isDemoMode || !user) return;
-    await loadSupabaseContext(user);
-  }, [isDemoMode, user, loadSupabaseContext]);
+  }, [applyDemoSession, loadAppSession]);
 
   const refreshProfile = useCallback(async () => {
-    if (isDemoMode || !user) return;
-    await loadSupabaseContext(user);
-  }, [isDemoMode, user, loadSupabaseContext]);
+    if (isDemoMode) return;
+    await loadAppSession();
+  }, [isDemoMode, loadAppSession]);
 
-  // Derive currentUser (RegisteredUser compatibility view for App.tsx & Onboarding screens)
+  const refreshWorkspaces = useCallback(async () => {
+    if (isDemoMode) return;
+    await loadAppSession();
+  }, [isDemoMode, loadAppSession]);
+
+  // Compute RegisteredUser status safely for UI gating
   const currentUser: RegisteredUser | null = useMemo(() => {
     if (isDemoMode) return DEMO_USER_RECORD;
-    if (!user) return null;
+    if (!user || !profile) return null;
 
-    const activeWorkspace = accessibleWorkspaces.find((w) => w.organization_id === organization?.id);
-    const isInvitedViewingShared = Boolean(
-      activeWorkspace && !activeWorkspace.is_personal
-    );
+    let derivedStatus: SubscriptionStatus = 'pending_profile';
 
-    let derivedStatus: RegisteredUser['status'] = 'pending_profile';
-
-    if (!profile?.account_status || profile.account_status === 'pending_profile') {
-      derivedStatus = 'pending_profile';
+    if (accountType === 'license') {
+      // License accounts never pay or wait for approval; honor revoked/rejected/expired only
+      const orgSub = (organization?.subscription_status || 'active').toLowerCase();
+      derivedStatus = orgSub === 'rejected' ? 'rejected' : 'active';
     } else if (organization) {
       const mapped = mapDbSubStatus(organization.subscription_status, organization.trial_ends_at);
       if (mapped === 'active') derivedStatus = 'active';
-      else if (mapped === 'active_trial' || mapped === 'trial') derivedStatus = 'active_trial';
+      else if (mapped === 'pending_profile') derivedStatus = 'pending_profile';
       else if (mapped === 'pending_approval') derivedStatus = 'pending_approval';
       else if (mapped === 'rejected') derivedStatus = 'rejected';
       else if (mapped === 'expired') derivedStatus = 'expired';
       else derivedStatus = 'active_trial';
-    } else if (isInvitedViewingShared) {
-      derivedStatus = 'active';
     } else if (profile.account_status === 'pending_approval') {
       derivedStatus = 'pending_approval';
     } else if (profile.account_status === 'active') {
@@ -379,23 +371,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     return {
       id: user.id,
-      email: user.email || profile?.email || '',
-      fullName: profile?.full_name || '',
-      studioName: organization?.name || profile?.studio_name || '',
-      phone: profile?.phone || '',
-      city: organization?.city || profile?.city || '',
-      businessType: profile?.business_type || '',
+      email: user.email || profile.email || '',
+      fullName: profile.full_name || '',
+      studioName: organization?.name || profile.studio_name || '',
+      phone: profile.phone || '',
+      city: organization?.city || profile.city || '',
+      businessType: profile.business_type || '',
       emailVerified: true,
       status: derivedStatus,
       plan: (organization?.plan as any) || 'standard',
       trialEndsAt: organization?.trial_ends_at,
       registeredAt: user.created_at,
-      organizationId: organization?.id || profile?.organization_id || '',
-      role: profile?.role || 'member'
+      organizationId: organization?.id || profile.organization_id || '',
+      role: profile.role || 'member'
     };
-  }, [isDemoMode, user, profile, organization, accessibleWorkspaces]);
+  }, [isDemoMode, user, profile, organization, accountType]);
 
-  // Trial & Entitlement Calculation from active organization
+  // Trial & Entitlement Calculation
   const trialCalculations = useMemo(() => {
     if (!currentUser) {
       return {
@@ -405,7 +397,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
-    if (isDemoMode || currentUser.status === 'active') {
+    if (isDemoMode || currentUser.status === 'active' || accountType === 'license') {
       return {
         trialStatus: 'active' as SubscriptionStatus,
         isTrialExpired: false,
@@ -453,203 +445,111 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isTrialExpired: false,
       daysRemaining: 7
     };
-  }, [currentUser, isDemoMode]);
+  }, [currentUser, isDemoMode, accountType]);
 
-  // Strict Sign In (Password)
-  const signIn = async (email: string, password: string): Promise<void> => {
+  // Sign In (handles apni@gmail.com demo, owners, and multi-company license routing)
+  const signIn = async (
+    email: string,
+    password: string,
+    preferredOrgId?: string
+  ): Promise<SignInResult> => {
     const cleanEmail = email.trim().toLowerCase();
     setLoading(true);
+
     try {
-      // Dedicated isolated demo login
       if (cleanEmail === 'apni@gmail.com') {
         if (password !== 'admin123') {
           throw new Error('Invalid demo password. Use admin123 for the dedicated demo studio.');
         }
-        if (isSupabaseConfigured) {
-          await supabase.auth.signOut().catch(() => {});
-        }
         applyDemoSession();
-        return;
+        return { requiresCompanySelection: false, companies: [] };
       }
-
-      userService.setDemoSessionActive(false);
-      setIsDemoModeState(false);
 
       if (!isSupabaseConfigured) {
-        throw new Error('Backend authentication service is not configured.');
+        throw new Error('Supabase configuration is missing. Check environment variables.');
       }
 
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: cleanEmail,
-        password
+      const { data, error } = await supabase.rpc('app_login', {
+        p_email: cleanEmail,
+        p_password: password,
+        p_preferred_org_id: preferredOrgId || null
       });
 
       if (error) {
-        if (error.message?.toLowerCase().includes('email not confirmed')) {
+        if (isMissingSchemaError(error)) {
+          setSupabaseSchemaMissing(true);
           throw new Error(
-            'Your email is awaiting confirmation. Check your inbox or disable "Confirm email" in Supabase Authentication settings so Zoho OTP confirms automatically.'
+            'Database schema is not installed on Supabase yet. Please run supabase/COMPLETE_SETUP.sql in your Supabase SQL Editor first.'
           );
         }
-        if (error.message?.toLowerCase().includes('invalid login credentials')) {
-          throw new Error(
-            'Invalid email or password. If you received a team invitation, please switch to "Create Account" to set up your own account first.'
-          );
-        }
-        throw new Error(error.message || 'Sign in failed.');
+        throw new Error(error.message || 'Invalid email or password.');
       }
 
-      if (data.session && data.user) {
-        setSession(data.session);
-        setUser(data.user);
-        await loadSupabaseContext(data.user);
+      if (data?.requires_company_selection) {
+        return {
+          requiresCompanySelection: true,
+          companies: Array.isArray(data.companies) ? data.companies : []
+        };
       }
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  // Strict OTP-Verified Sign Up (Never creates user or logs in until OTP is verified!)
-  const completeSignUpWithOtp = async (params: {
-    email: string;
-    password: string;
-    otpCode: string;
-  }): Promise<{ hasPendingInvitations: boolean; invitedStudioName?: string | null }> => {
-    const cleanEmail = params.email.trim().toLowerCase();
-
-    if (cleanEmail === 'apni@gmail.com') {
-      throw new Error('apni@gmail.com is reserved for the Demo Studio. Please sign in with admin123.');
-    }
-
-    setLoading(true);
-    try {
-      // 1. Server verifies 6-digit OTP + HMAC token atomically BEFORE creating user
-      const res = await otpService.completeSignupWithOtp({
-        email: cleanEmail,
-        password: params.password,
-        code: params.otpCode
-      });
-
-      if (!res.success) {
-        throw new Error(res.error || 'OTP verification failed. Account was not created.');
+      if (!data?.session_token) {
+        throw new Error('Could not establish login session. Please try again.');
       }
 
       userService.setDemoSessionActive(false);
       setIsDemoModeState(false);
-
-      if (!isSupabaseConfigured) {
-        throw new Error('Supabase configuration is missing.');
-      }
-
-      if (res.mode === 'supabase_admin') {
-        // User was created & email-confirmed atomically by backend API -> sign in cleanly
-        const { data: loginData, error: loginErr } = await supabase.auth.signInWithPassword({
-          email: cleanEmail,
-          password: params.password
-        });
-
-        if (loginErr || !loginData?.user) {
-          throw new Error(loginErr?.message || 'Account created, please sign in with your password.');
-        }
-
-        setSession(loginData.session);
-        setUser(loginData.user);
-        await loadSupabaseContext(loginData.user);
-        return {
-          hasPendingInvitations: Boolean(res.hasPendingInvitations),
-          invitedStudioName: res.invitedStudioName
-        };
-      }
-
-      // Fallback when SUPABASE_SERVICE_ROLE_KEY is not configured on Vercel yet:
-      // Zoho OTP passed -> call Supabase client signUp cleanly
-      const { data: signUpData, error: signUpErr } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password: params.password,
-        options: {
-          data: {
-            full_name: cleanEmail.split('@')[0]
-          }
-        }
-      });
-
-      if (signUpErr) {
-        if (signUpErr.message?.toLowerCase().includes('already registered')) {
-          throw new Error('An account with this email already exists. Please switch to Sign In.');
-        }
-        throw new Error(signUpErr.message || 'Could not create account.');
-      }
-
-      if (!signUpData.session) {
-        throw new Error(
-          'Email OTP verified and account created! To finish activating, please confirm the link sent by Supabase (or set SUPABASE_SERVICE_ROLE_KEY in Vercel / turn off "Confirm email" in Supabase Auth settings).'
-        );
-      }
-
-      setSession(signUpData.session);
-      setUser(signUpData.user);
-      if (signUpData.user) {
-        await loadSupabaseContext(signUpData.user);
-      }
+      setAppSessionToken(data.session_token);
+      setSessionTokenState(data.session_token);
+      await loadAppSession();
 
       return {
-        hasPendingInvitations: false
+        requiresCompanySelection: false,
+        companies: Array.isArray(data.companies) ? data.companies : []
       };
     } finally {
       setLoading(false);
     }
   };
 
-  // Strict OTP-Verified Sign In
-  const signInWithVerifiedOtp = async (email: string, otpCode: string): Promise<void> => {
-    const cleanEmail = email.trim().toLowerCase();
+  // Strict OTP-Verified Studio Owner Signup
+  const completeSignUpWithOtp = async (params: {
+    email: string;
+    password: string;
+    otpCode: string;
+  }): Promise<{ hasPendingInvitations: boolean; invitedStudioName?: string | null }> => {
+    const cleanEmail = params.email.trim().toLowerCase();
     if (cleanEmail === 'apni@gmail.com') {
-      throw new Error('Use password admin123 to explore the Demo Studio.');
+      throw new Error('apni@gmail.com is reserved exclusively for the Demo Studio.');
     }
 
     setLoading(true);
     try {
-      const res = await otpService.loginWithVerifiedOtp({
+      const otpRes = await otpService.completeSignupWithOtp({
         email: cleanEmail,
-        code: otpCode
+        password: params.password,
+        code: params.otpCode
       });
 
-      if (!res.success || !res.tokenHash) {
-        throw new Error(res.error || 'OTP login failed.');
+      if (!otpRes.success || !otpRes.sessionToken) {
+        if (otpRes.code === 'PGRST205') {
+          setSupabaseSchemaMissing(true);
+        }
+        throw new Error(otpRes.error || 'Email verification failed.');
       }
 
       userService.setDemoSessionActive(false);
       setIsDemoModeState(false);
+      setAppSessionToken(otpRes.sessionToken);
+      setSessionTokenState(otpRes.sessionToken);
+      await loadAppSession();
 
-      const { data, error } = await supabase.auth.verifyOtp({
-        token_hash: res.tokenHash,
-        type: 'magiclink'
-      });
-
-      if (error || !data?.user) {
-        throw new Error(error?.message || 'Could not establish session from OTP.');
-      }
-
-      setSession(data.session);
-      setUser(data.user);
-      await loadSupabaseContext(data.user);
+      return { hasPendingInvitations: false };
     } finally {
       setLoading(false);
     }
   };
 
-  // Invited Collaborator Lightweight Profile Completion
-  const completeInvitedProfile = async (params: { fullName: string; phone?: string }): Promise<void> => {
-    const { error } = await supabase.rpc('complete_invited_profile', {
-      p_full_name: params.fullName.trim(),
-      p_phone: params.phone?.trim() || null
-    });
-    if (error) {
-      throw new Error(error.message || 'Failed to save your collaborator profile.');
-    }
-    if (user) await loadSupabaseContext(user);
-  };
-
-  // New Studio Owner Profile Setup
+  // Studio Owner Profile Setup
   const completeStudioProfile = async (params: {
     studioName: string;
     fullName: string;
@@ -657,54 +557,82 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     city: string;
     businessType?: string;
   }): Promise<void> => {
-    const { error } = await supabase.rpc('create_trial_organization', {
-      org_name: params.studioName.trim(),
-      full_name: params.fullName.trim(),
-      phone: params.phone.trim(),
-      plan_name: 'standard',
-      city_name: params.city.trim(),
-      business_type_name: params.businessType || 'Turnkey Interior Contractor',
-      sub_status: 'pending_profile'
+    const { data, error } = await supabase.rpc('app_complete_studio_setup', {
+      p_studio_name: params.studioName.trim(),
+      p_full_name: params.fullName.trim(),
+      p_phone: params.phone.trim(),
+      p_city: params.city.trim(),
+      p_business_type: params.businessType || 'Turnkey Interior Contractor'
     });
+
     if (error) {
       if (isMissingSchemaError(error)) {
+        setSupabaseSchemaMissing(true);
         throw new Error(
           'Database tables/functions are not set up in Supabase yet. Please execute supabase/COMPLETE_SETUP.sql in your Supabase SQL Editor.'
         );
       }
       throw new Error(error.message || 'Failed to configure studio profile.');
     }
-    if (user) await loadSupabaseContext(user);
+
+    const token = getAppSessionToken();
+    if (data?.valid && token) {
+      applySessionPayload(data, token);
+    } else {
+      await loadAppSession();
+    }
   };
 
   const requestTrial = async (): Promise<void> => {
-    const { error } = await supabase.rpc('update_my_subscription', {
+    const { data, error } = await supabase.rpc('app_update_subscription', {
       p_status: 'pending_approval',
       p_plan: (organization?.plan as string) || 'standard'
     });
     if (error) throw new Error(error.message || 'Failed to submit trial request.');
-    if (user) await loadSupabaseContext(user);
+
+    const token = getAppSessionToken();
+    if (data?.valid && token) {
+      applySessionPayload(data, token);
+    } else {
+      await loadAppSession();
+    }
   };
 
   const activateSubscription = async (
     plan: 'standard' | 'professional' | 'prime',
     _razorpayPaymentId?: string
   ): Promise<void> => {
-    const { error } = await supabase.rpc('update_my_subscription', {
+    const { data, error } = await supabase.rpc('app_update_subscription', {
       p_status: 'active',
       p_plan: plan
     });
     if (error) throw new Error(error.message || 'Failed to activate subscription plan.');
-    if (user) await loadSupabaseContext(user);
+
+    const token = getAppSessionToken();
+    if (data?.valid && token) {
+      applySessionPayload(data, token);
+    } else {
+      await loadAppSession();
+    }
   };
 
   const switchWorkspace = async (targetOrgId: string): Promise<void> => {
     if (isDemoMode) return;
     if (!targetOrgId || targetOrgId === organization?.id) return;
 
-    await teamService.switchActiveOrganization(targetOrgId);
-    if (user) {
-      await loadSupabaseContext(user);
+    const { data, error } = await supabase.rpc('app_switch_company', {
+      p_target_org_id: targetOrgId
+    });
+
+    if (error) {
+      throw new Error(error.message || 'Could not switch company workspace.');
+    }
+
+    const token = getAppSessionToken();
+    if (data?.valid && token) {
+      applySessionPayload(data, token);
+    } else {
+      await loadAppSession();
     }
   };
 
@@ -712,7 +640,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (isDemoMode) {
       throw new Error('Password cannot be changed on the shared Demo Studio account.');
     }
-    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    const { error } = await supabase.rpc('app_change_password', {
+      p_new_password: newPassword
+    });
     if (error) throw new Error(error.message || 'Failed to update password.');
   };
 
@@ -721,9 +651,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       userService.setDemoSessionActive(false);
       setIsDemoModeState(false);
-      if (isSupabaseConfigured) {
-        await supabase.auth.signOut().catch(() => {});
+      if (isSupabaseConfigured && getAppSessionToken()) {
+        try {
+          await supabase.rpc('app_logout');
+        } catch {}
       }
+      setAppSessionToken(null);
       clearAuthState();
     } finally {
       setLoading(false);
@@ -731,21 +664,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const hasPersonalOrganization = Boolean(
-    isDemoMode || profile?.personal_organization_id || accessibleWorkspaces.some((w) => w.is_personal)
+    isDemoMode || accountType === 'owner' || profile?.personal_organization_id
   );
 
-  const isAuthenticated = Boolean(isDemoMode || (user && session));
+  const isAuthenticated = Boolean(isDemoMode || (user && sessionToken));
 
   return (
     <AuthContext.Provider
       value={{
         user,
-        session,
+        session: sessionToken ? { access_token: sessionToken } : null,
         profile,
         organization,
         currentUser,
         accessibleWorkspaces,
         hasPersonalOrganization,
+        accountType,
         supabaseSchemaMissing,
         loading,
         isAuthenticated,
@@ -756,11 +690,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         daysRemaining: trialCalculations.daysRemaining,
         signIn,
         completeSignUpWithOtp,
-        signInWithVerifiedOtp,
         signOut,
         changePassword,
         refreshProfile,
-        completeInvitedProfile,
         completeStudioProfile,
         requestTrial,
         activateSubscription,

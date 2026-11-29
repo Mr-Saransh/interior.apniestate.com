@@ -3,7 +3,7 @@
 // ==============================================================================
 
 import React, { useState, useEffect, useRef } from 'react';
-import { useAuth } from '../../context/AuthContext';
+import { useAuth, MatchedCompanyOption } from '../../context/AuthContext';
 import { otpService } from '../../services/otpService';
 import { 
   Lock, 
@@ -16,18 +16,16 @@ import {
   EyeOff, 
   Building2, 
   Sparkles,
-  KeyRound,
   RotateCcw
 } from 'lucide-react';
 
 type AuthTab = 'signin' | 'signup';
-type SignInMethod = 'password' | 'otp';
 
 export const AuthScreen: React.FC = () => {
-  const { signIn, completeSignUpWithOtp, signInWithVerifiedOtp, loading } = useAuth();
+  const { signIn, completeSignUpWithOtp, loading } = useAuth();
 
-  const [activeTab, setActiveTab] = useState<AuthTab>('signup');
-  const [signInMethod, setSignInMethod] = useState<SignInMethod>('password');
+  const [activeTab, setActiveTab] = useState<AuthTab>('signin');
+  const [matchedCompanies, setMatchedCompanies] = useState<MatchedCompanyOption[]>([]);
 
   // Fields
   const [email, setEmail] = useState('');
@@ -35,7 +33,7 @@ export const AuthScreen: React.FC = () => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
 
-  // OTP State
+  // OTP State (Owner Signup Verification)
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState(['', '', '', '', '', '']);
   const [otpTimer, setOtpTimer] = useState(0);
@@ -64,6 +62,7 @@ export const AuthScreen: React.FC = () => {
     setErrorMessage(null);
     setSuccessMessage(null);
     setOtpSent(false);
+    setMatchedCompanies([]);
     setOtpCode(['', '', '', '', '', '']);
   };
 
@@ -157,7 +156,7 @@ export const AuthScreen: React.FC = () => {
     }
   };
 
-  // Submit OTP Verification (Strictly enforced before any account creation or login)
+  // Submit OTP Verification (Strictly enforced before owner registration)
   const submitOtpVerification = async (codeToVerify?: string) => {
     const code = (codeToVerify || otpCode.join('')).trim();
     if (code.length < 6) {
@@ -168,15 +167,11 @@ export const AuthScreen: React.FC = () => {
     setErrorMessage(null);
     setOtpLoading(true);
     try {
-      if (activeTab === 'signup') {
-        await completeSignUpWithOtp({
-          email: email.trim().toLowerCase(),
-          password,
-          otpCode: code
-        });
-      } else {
-        await signInWithVerifiedOtp(email.trim().toLowerCase(), code);
-      }
+      await completeSignUpWithOtp({
+        email: email.trim().toLowerCase(),
+        password,
+        otpCode: code
+      });
     } catch (err: any) {
       setErrorMessage(err.message || 'Verification failed. Please check the 6-digit code and try again.');
     } finally {
@@ -184,7 +179,7 @@ export const AuthScreen: React.FC = () => {
     }
   };
 
-  // Password Sign In Handler
+  // Password Sign In Handler (routes owner OR company license; prompts picker if email+pass match multiple companies)
   const handlePasswordSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
@@ -196,9 +191,21 @@ export const AuthScreen: React.FC = () => {
     }
 
     try {
-      await signIn(cleanEmail, password);
+      const res = await signIn(cleanEmail, password);
+      if (res?.requiresCompanySelection && res.companies.length > 0) {
+        setMatchedCompanies(res.companies);
+      }
     } catch (err: any) {
       setErrorMessage(err.message || 'Invalid email or password.');
+    }
+  };
+
+  const handleSelectCompany = async (company: MatchedCompanyOption) => {
+    setErrorMessage(null);
+    try {
+      await signIn(email.trim(), password, company.company_id);
+    } catch (err: any) {
+      setErrorMessage(err.message || 'Could not open company workspace.');
     }
   };
 
@@ -477,215 +484,146 @@ export const AuthScreen: React.FC = () => {
               )}
 
               {/* ────────────────────────────────────────────────
-                  TAB 2: SIGN IN (Password or OTP)
+                  TAB 2: SIGN IN (Email + Password + Multi-Company Picker)
                  ──────────────────────────────────────────────── */}
               {activeTab === 'signin' && (
                 <div className="space-y-4">
                   <div className="text-left space-y-1">
                     <h2 className="text-xl font-editorial font-bold text-[#111827]">
-                      Welcome back
+                      {matchedCompanies.length > 0 ? 'Choose your company' : 'Welcome back'}
                     </h2>
                     <p className="text-xs text-slate-500">
-                      {signInMethod === 'password' ? 'Sign in using your password' : 'Sign in with a 6-digit email verification code'}
+                      {matchedCompanies.length > 0
+                        ? `Your email & password matched ${matchedCompanies.length} companies. Pick which workspace to open:`
+                        : 'Sign in with your studio owner or company-issued member credentials'}
                     </p>
                   </div>
 
-                  {/* Demo Account Quick Access Banner */}
-                  <div className="p-3 bg-amber-50/80 border border-amber-200/90 rounded-xl flex items-center justify-between gap-2 text-left">
-                    <div>
-                      <div className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
-                        <Sparkles className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Dedicated Demo Studio (Aarav Mehta)</span>
-                      </div>
-                      <div className="text-[10px] text-amber-800 font-mono mt-0.5">
-                        apni@gmail.com • pass: admin123
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSignInMethod('password');
-                        setEmail('apni@gmail.com');
-                        setPassword('admin123');
-                        setErrorMessage(null);
-                      }}
-                      className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
-                    >
-                      Use Demo
-                    </button>
-                  </div>
-
-                  {/* Mode Toggle: Password vs OTP */}
-                  <div className="flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSignInMethod(prev => prev === 'password' ? 'otp' : 'password');
-                        setOtpSent(false);
-                        setErrorMessage(null);
-                      }}
-                      className="text-xs font-semibold text-[#1D4ED8] hover:underline flex items-center gap-1 cursor-pointer"
-                    >
-                      {signInMethod === 'password' ? (
-                        <>
-                          <Mail className="w-3.5 h-3.5" />
-                          <span>Use Email OTP instead</span>
-                        </>
-                      ) : (
-                        <>
-                          <KeyRound className="w-3.5 h-3.5" />
-                          <span>Use password instead</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  {signInMethod === 'password' ? (
-                    /* PASSWORD FORM */
-                    <form onSubmit={handlePasswordSignIn} className="space-y-3.5 text-left">
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                          Work Email
-                        </label>
-                        <div className="relative">
-                          <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="email"
-                            required
-                            placeholder="you@interiorstudio.com"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            className="w-full pl-10 pr-3.5 py-2.5 bg-gray-50 focus:bg-white border border-[#E5E7EB] focus:border-[#1D4ED8] rounded-xl text-xs text-[#111827] outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                          Password
-                        </label>
-                        <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                          <input
-                            type={showPassword ? 'text' : 'password'}
-                            required
-                            placeholder="Enter password"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            className="w-full pl-10 pr-9 py-2.5 bg-gray-50 focus:bg-white border border-[#E5E7EB] focus:border-[#1D4ED8] rounded-xl text-xs text-[#111827] outline-none"
-                          />
+                  {matchedCompanies.length > 0 ? (
+                    /* MULTI-COMPANY CHOOSER */
+                    <div className="space-y-3 text-left">
+                      <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                        {matchedCompanies.map((company) => (
                           <button
+                            key={`${company.company_id}-${company.account_type}`}
                             type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            disabled={loading}
+                            onClick={() => handleSelectCompany(company)}
+                            className="w-full p-3.5 rounded-xl bg-slate-50 hover:bg-blue-50/70 border border-slate-200 hover:border-[#1D4ED8] transition-all flex items-center justify-between gap-3 text-left cursor-pointer group disabled:opacity-50"
                           >
-                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-9 h-9 rounded-lg bg-white border border-slate-200 flex items-center justify-center text-[#1D4ED8] shrink-0 shadow-2xs">
+                                <Building2 className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-slate-900 truncate group-hover:text-[#1D4ED8]">
+                                  {company.company_name}
+                                </div>
+                                <div className="text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5 capitalize">
+                                  <span>{company.role}</span>
+                                  <span>•</span>
+                                  <span>{company.plan || 'standard'} plan</span>
+                                </div>
+                              </div>
+                            </div>
+                            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-[#1D4ED8] shrink-0" />
                           </button>
-                        </div>
+                        ))}
                       </div>
 
                       <button
-                        type="submit"
-                        disabled={loading}
-                        className="w-full py-3 px-4 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50 mt-2"
+                        type="button"
+                        onClick={() => {
+                          setMatchedCompanies([]);
+                          setErrorMessage(null);
+                        }}
+                        className="w-full py-2 text-xs font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
                       >
-                        {loading ? 'Signing In...' : 'Sign In'}
+                        ← Back to Sign In
                       </button>
-                    </form>
-                  ) : (
-                    /* OTP FLOW */
-                    <div className="space-y-4 text-left">
-                      {!otpSent ? (
-                        <div className="space-y-3">
-                          <div>
-                            <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
-                              Work Email
-                            </label>
-                            <div className="relative">
-                              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                              <input
-                                type="email"
-                                required
-                                placeholder="you@interiorstudio.com"
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                                className="w-full pl-10 pr-3.5 py-2.5 bg-gray-50 hover:bg-slate-100/60 focus:bg-white border border-[#E5E7EB] focus:border-[#1D4ED8] rounded-xl text-xs text-[#111827] outline-none transition-all"
-                              />
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            disabled={otpLoading}
-                            onClick={() => handleSendOtp('signin')}
-                            className="w-full py-3 px-4 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
-                          >
-                            {otpLoading ? (
-                              <span>Sending Code...</span>
-                            ) : (
-                              <>
-                                <span>Send Verification Code</span>
-                                <ArrowRight className="w-4 h-4" />
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      ) : (
-                        /* 6-DIGIT CODE INPUT */
-                        <div className="space-y-4">
-                          <div className="text-center">
-                            <span className="text-xs text-slate-600">Enter code sent to </span>
-                            <span className="text-xs font-semibold text-[#111827]">{email}</span>
-                          </div>
-
-                          <div className="flex justify-between gap-1.5 sm:gap-2">
-                            {otpCode.map((digit, i) => (
-                              <input
-                                key={i}
-                                ref={(el) => { otpInputRefs.current[i] = el; }}
-                                type="text"
-                                inputMode="numeric"
-                                maxLength={1}
-                                value={digit}
-                                onChange={(e) => handleOtpChange(i, e.target.value)}
-                                onKeyDown={(e) => handleOtpKeyDown(i, e)}
-                                className="w-11 h-12 sm:w-12 sm:h-13 text-center text-lg font-bold bg-[#F9FAFB] border border-[#E5E7EB] focus:border-[#1D4ED8] focus:bg-white rounded-xl outline-none"
-                              />
-                            ))}
-                          </div>
-
-                          <button
-                            type="button"
-                            disabled={otpLoading}
-                            onClick={() => submitOtpVerification()}
-                            className="w-full py-3 px-4 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
-                          >
-                            {otpLoading ? 'Verifying...' : 'Verify & Enter Workspace'}
-                          </button>
-
-                          <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => setOtpSent(false)}
-                              className="text-slate-500 hover:text-slate-800 cursor-pointer"
-                            >
-                              ← Change email
-                            </button>
-                            <button
-                              type="button"
-                              disabled={otpTimer > 0 || otpLoading}
-                              onClick={() => handleSendOtp('signin')}
-                              className={`flex items-center gap-1 font-semibold ${
-                                otpTimer > 0 ? 'text-slate-400' : 'text-[#1D4ED8] hover:underline cursor-pointer'
-                              }`}
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" />
-                              <span>{otpTimer > 0 ? `Resend in ${otpTimer}s` : 'Resend code'}</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
                     </div>
+                  ) : (
+                    <>
+                      {/* Demo Account Quick Access Banner */}
+                      <div className="p-3 bg-amber-50/80 border border-amber-200/90 rounded-xl flex items-center justify-between gap-2 text-left">
+                        <div>
+                          <div className="text-[11px] font-bold text-amber-900 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                            <span>Dedicated Demo Studio (Aarav Mehta)</span>
+                          </div>
+                          <div className="text-[10px] text-amber-800 font-mono mt-0.5">
+                            apni@gmail.com • pass: admin123
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEmail('apni@gmail.com');
+                            setPassword('admin123');
+                            setErrorMessage(null);
+                          }}
+                          className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
+                        >
+                          Use Demo
+                        </button>
+                      </div>
+
+                      {/* PASSWORD FORM */}
+                      <form onSubmit={handlePasswordSignIn} className="space-y-3.5 text-left">
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                            Email ID
+                          </label>
+                          <div className="relative">
+                            <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="email"
+                              required
+                              placeholder="you@interiorstudio.com"
+                              value={email}
+                              onChange={(e) => setEmail(e.target.value)}
+                              className="w-full pl-10 pr-3.5 py-2.5 bg-gray-50 focus:bg-white border border-[#E5E7EB] focus:border-[#1D4ED8] rounded-xl text-xs text-[#111827] outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 mb-1.5">
+                            Password
+                          </label>
+                          <div className="relative">
+                            <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                            <input
+                              type={showPassword ? 'text' : 'password'}
+                              required
+                              placeholder="Enter password"
+                              value={password}
+                              onChange={(e) => setPassword(e.target.value)}
+                              className="w-full pl-10 pr-9 py-2.5 bg-gray-50 focus:bg-white border border-[#E5E7EB] focus:border-[#1D4ED8] rounded-xl text-xs text-[#111827] outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword(!showPassword)}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                            >
+                              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          className="w-full py-3 px-4 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white font-semibold text-xs transition-all flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50 mt-2"
+                        >
+                          {loading ? 'Signing In...' : 'Sign In'}
+                        </button>
+
+                        <p className="text-[11px] text-slate-500 text-center pt-1">
+                          Team members: use the ID &amp; 8-character password shared by your studio admin.
+                        </p>
+                      </form>
+                    </>
                   )}
                 </div>
               )}

@@ -373,8 +373,8 @@ export const AdminPortalPage: React.FC = () => {
           <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm font-medium flex items-start gap-2.5 shadow-xs">
             <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
             <div>
-              <strong className="block font-bold">Server Admin Key Required</strong>
-              Add <code className="bg-white px-1.5 py-0.5 rounded border border-amber-200 font-mono text-xs">SUPABASE_SERVICE_ROLE_KEY</code> to your Vercel / environment variables and run <code className="bg-white px-1.5 py-0.5 rounded border border-amber-200 font-mono text-xs">supabase/COMPLETE_SETUP.sql</code> in Supabase SQL Editor to view and approve registered accounts across all users.
+              <strong className="block font-bold">Database Setup Required</strong>
+              Run <code className="bg-white px-1.5 py-0.5 rounded border border-amber-200 font-mono text-xs">supabase/COMPLETE_SETUP.sql</code> in your Supabase SQL Editor to view and manage registered studio accounts.
             </div>
           </div>
         )}

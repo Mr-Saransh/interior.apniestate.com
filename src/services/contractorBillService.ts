@@ -1,4 +1,4 @@
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, isValidUuid } from '../lib/supabase';
 import { ContractorBill, ContractorBillStatus } from '../types';
 
 export interface CreateContractorBillInput {
@@ -49,7 +49,7 @@ const BILL_SELECT = '*, projects(name), vendors(name), boq_items(item_name), con
 
 export const contractorBillService = {
   async getBills(organizationId: string): Promise<ContractorBill[]> {
-    if (!isSupabaseConfigured) return [];
+    if (!isSupabaseConfigured || !isValidUuid(organizationId)) return [];
     try {
       const { data, error } = await supabase
         .from('contractor_bills')

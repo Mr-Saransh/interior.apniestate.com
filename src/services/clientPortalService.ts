@@ -1,10 +1,10 @@
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, isValidUuid } from '../lib/supabase';
 import { ClientPortalMedia, ClientPortalSnapshot } from '../types';
 import { createShareToken, hashShareToken } from '../utils/shareTokens';
 
 export const clientPortalService = {
   async getLinkStatus(projectId: string): Promise<{ expiresAt?: string; active: boolean }> {
-    if (!isSupabaseConfigured) throw new Error('Supabase is not configured.');
+    if (!isSupabaseConfigured || !isValidUuid(projectId)) return { active: false };
     const { data, error } = await supabase.from('client_portal_links')
       .select('expires_at, revoked_at')
       .eq('project_id', projectId)

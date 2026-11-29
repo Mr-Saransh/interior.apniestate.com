@@ -58,15 +58,19 @@ export const OverviewPage: React.FC = () => {
     openProjectDetail,
     globalSearch,
   } = useApp();
-  const { profile, organization } = useAuth();
+  const { profile, organization, isDemoMode } = useAuth();
   const [recentQuotations, setRecentQuotations] = useState<Quotation[]>([]);
 
   const firstName = profile?.full_name?.split(' ')[0] || 'Designer';
 
   useEffect(() => {
     let active = true;
+    if (isDemoMode || !organization?.id) {
+      setRecentQuotations([]);
+      return;
+    }
     quotationService
-      .getQuotations(organization?.id || 'org-demo-1')
+      .getQuotations(organization.id)
       .then((list) => {
         if (active) setRecentQuotations(list);
       })
@@ -76,7 +80,7 @@ export const OverviewPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [organization?.id]);
+  }, [organization?.id, isDemoMode]);
 
   const searchQ = globalSearch.trim().toLowerCase();
 

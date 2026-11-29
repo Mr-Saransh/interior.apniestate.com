@@ -1,29 +1,29 @@
 // ==============================================================================
-// APNI ESTATE INTERIORS - TEAM, INVITATIONS & WORKSPACE SWITCHING SERVICE
-// Real Supabase multi-tenant backend + Zoho SMTP email invitations.
-// No temporary passwords: invitees sign up on their own or use existing account.
+// APNI ESTATE INTERIORS - LICENSE-BASED TEAM MANAGEMENT SERVICE
+// Admin creates member Email ID + 8-char Password directly (2 / 3 / 5 per plan),
+// emails credentials via Zoho SMTP, updates roles, and revokes licenses anytime.
 // ==============================================================================
 
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
-import { AccessibleWorkspace, StaffMember, UserRole } from '../types';
+import { supabase, isSupabaseConfigured, getAppSessionToken, isValidUuid } from '../lib/supabase';
+import { StaffMember, UserRole } from '../types';
 
-export interface InviteTeamMemberParams {
+export interface CreateTeamLicenseParams {
   email: string;
+  fullName: string;
   role: UserRole;
-  organizationId: string;
+  password: string;
+  phone?: string;
   studioName: string;
-  inviterName: string;
-  projectId?: string | null;
-  projectName?: string | null;
+  creatorName: string;
 }
 
-export interface InviteTeamMemberResult {
-  invitationId: string;
+export interface CreateTeamLicenseResult {
+  id: string;
   email: string;
+  fullName: string;
+  password: string;
   role: UserRole;
-  projectId?: string | null;
-  projectName?: string | null;
-  alreadyRegistered: boolean;
+  studioName: string;
   emailSent: boolean;
   message: string;
 }
@@ -44,215 +44,146 @@ function isMissingSchemaError(error: any): boolean {
 
 export const teamService = {
   async getTeamMembers(organizationId?: string): Promise<StaffMember[]> {
-    if (!isSupabaseConfigured || !organizationId) return [];
-
-    // 1. Prefer unified RPC returning active members + pending email invitations
-    const { data: rpcData, error: rpcError } = await supabase.rpc('get_org_team_members', {
-      p_org_id: organizationId
-    });
-
-    if (!rpcError && Array.isArray(rpcData)) {
-      return rpcData.map((item: any) => ({
-        id: item.id,
-        organization_id: item.organization_id,
-        full_name: item.full_name || item.email?.split('@')[0] || 'Team Member',
-        email: item.email || '',
-        role: (item.role || 'member') as UserRole,
-        phone: item.phone || '',
-        avatar_url: item.avatar_url,
-        status: item.status === 'Invited' ? ('Invited' as const) : ('Active' as const),
-        is_invite: Boolean(item.is_invite),
-        project_id: item.project_id || undefined,
-        project_name: item.project_name || undefined,
-        created_at: item.created_at
-      }));
-    }
-
-    if (rpcError && !isMissingSchemaError(rpcError)) {
-      console.warn('[teamService.getTeamMembers] RPC warning:', rpcError.message);
-    }
-
-    // 2. Fallback to profiles table if older schema without RPC
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('*')
-      .eq('organization_id', organizationId)
-      .order('created_at', { ascending: true });
-
-    if (error) {
-      console.warn('[teamService.getTeamMembers]', error.message);
+    if (!isSupabaseConfigured || !isValidUuid(organizationId) || !getAppSessionToken()) {
       return [];
     }
 
-    return (data || []).map((item: any) => ({
+    const { data, error } = await supabase.rpc('app_get_org_licenses');
+    if (error) {
+      if (!isMissingSchemaError(error)) {
+        console.warn('[teamService.getTeamMembers] RPC error:', error.message);
+      }
+      return [];
+    }
+
+    if (!Array.isArray(data)) return [];
+
+    return data.map((item: any) => ({
       id: item.id,
-      organization_id: item.organization_id,
-      full_name: item.full_name,
+      organization_id: item.organization_id || organizationId,
+      full_name: item.full_name || item.email?.split('@')[0] || 'Team Member',
       email: item.email || '',
-      role: item.role as UserRole,
+      role: (item.role || 'designer') as UserRole,
       phone: item.phone || '',
       avatar_url: item.avatar_url,
-      status: 'Active' as const,
+      status: item.status === 'Revoked' ? ('Inactive' as const) : ('Active' as const),
       is_invite: false,
-      created_at: item.created_at,
-      updated_at: item.updated_at
+      created_at: item.created_at
     }));
   },
 
-  async inviteTeamMember(params: InviteTeamMemberParams): Promise<InviteTeamMemberResult> {
+  async createTeamLicense(params: CreateTeamLicenseParams): Promise<CreateTeamLicenseResult> {
     if (!isSupabaseConfigured) {
-      throw new Error('Supabase is not configured. Please check environment configuration.');
+      throw new Error('Supabase is not configured. Check your environment setup.');
+    }
+
+    if (!getAppSessionToken()) {
+      throw new Error('Your session has expired. Please sign out and sign in again.');
     }
 
     const cleanEmail = params.email.trim().toLowerCase();
+    const cleanName = params.fullName.trim();
+    const cleanPassword = params.password.trim();
+
     if (!cleanEmail || !cleanEmail.includes('@')) {
-      throw new Error('Please enter a valid email address.');
+      throw new Error('Please enter a valid email ID for the team member.');
+    }
+    if (!cleanName) {
+      throw new Error('Please enter the team member’s full name.');
+    }
+    if (cleanPassword.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
     }
 
-    // Verify we have an active Supabase session
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session) {
-      throw new Error('Your session is not connected to Supabase Auth. Please sign out and sign in again.');
-    }
-
-    // 1. Save invitation & enforce plan limit in Supabase database
-    const { data: inviteData, error: inviteError } = await supabase.rpc('invite_team_member', {
+    // 1. Create license in Supabase DB (enforces 2 / 3 / 5 license quota)
+    const { data, error } = await supabase.rpc('app_create_license', {
       p_email: cleanEmail,
+      p_full_name: cleanName,
       p_role: params.role,
-      p_project_id: params.projectId || null
+      p_password: cleanPassword,
+      p_phone: (params.phone || '').trim()
     });
 
-    if (inviteError) {
-      if (isMissingSchemaError(inviteError)) {
+    if (error) {
+      if (isMissingSchemaError(error)) {
         throw new Error(
-          'Database team tables/functions are not installed on Supabase yet. Please run supabase/COMPLETE_SETUP.sql in your Supabase SQL Editor first.'
+          'Database license tables are not installed on Supabase yet. Please run supabase/COMPLETE_SETUP.sql in your Supabase SQL Editor first.'
         );
       }
-      throw new Error(inviteError.message || 'Failed to create team invitation.');
+      throw new Error(error.message || 'Could not create team member license.');
     }
 
-    const alreadyRegistered = Boolean(inviteData?.already_registered);
-    const projectName = inviteData?.project_name || params.projectName || '';
-    const studioName = inviteData?.organization_name || params.studioName;
-    const inviterName = inviteData?.inviter_name || params.inviterName;
+    const studioName = data?.organization_name || params.studioName || 'Apni Estate Studio';
 
-    // 2. Send email invitation via Zoho SMTP API (no temporary password!)
+    // 2. Email ID + 8-char password to team member via Zoho SMTP
     let emailSent = false;
     let emailWarning = '';
     try {
-      const emailRes = await fetch('/api/team/invite', {
+      const emailRes = await fetch('/api/team/send-license-email', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: cleanEmail,
+          fullName: cleanName,
+          password: cleanPassword,
           role: params.role,
           studioName,
-          inviterName,
-          projectName,
-          alreadyRegistered
+          creatorName: params.creatorName
         })
       });
       const emailJson = await emailRes.json().catch(() => ({}));
-      if (emailRes.ok && emailJson.success) {
+      if (emailRes.ok && emailJson.success && emailJson.emailSent !== false) {
         emailSent = true;
       } else {
-        emailWarning = emailJson.error || 'Email delivery failed.';
+        emailWarning = emailJson.error || emailJson.message || 'Email notice could not be delivered.';
       }
     } catch (err: any) {
-      emailWarning = err?.message || 'Email request failed.';
+      emailWarning = err?.message || 'Email delivery failed.';
     }
 
     return {
-      invitationId: inviteData?.invitation_id || `inv_${Date.now()}`,
+      id: data?.id || `lic_${Date.now()}`,
       email: cleanEmail,
+      fullName: cleanName,
+      password: cleanPassword,
       role: params.role,
-      projectId: params.projectId,
-      projectName,
-      alreadyRegistered,
+      studioName,
       emailSent,
       message: emailSent
-        ? `Invitation sent to ${cleanEmail}! They can sign up or sign in to access ${projectName || studioName}.`
-        : `Invitation saved to workspace, but email notice had a warning: ${emailWarning}`
+        ? `License created & credentials emailed to ${cleanEmail}!`
+        : `License created! Share the ID & password manually (${emailWarning}).`
     };
   },
 
-  async updateMemberRole(profileId: string, newRole: UserRole): Promise<void> {
-    if (!isSupabaseConfigured) throw new Error('Supabase is not configured.');
+  async updateMemberRole(licenseId: string, newRole: UserRole): Promise<void> {
+    if (!isSupabaseConfigured || !getAppSessionToken()) {
+      throw new Error('Active session required to update roles.');
+    }
 
-    const { error } = await supabase.rpc('update_org_member_role', {
-      p_member_user_id: profileId,
+    const { error } = await supabase.rpc('app_update_license_role', {
+      p_license_id: licenseId,
       p_new_role: newRole
     });
 
     if (error) {
-      if (isMissingSchemaError(error)) {
-        const { error: legacyErr } = await supabase
-          .from('profiles')
-          .update({ role: newRole })
-          .eq('id', profileId);
-        if (legacyErr) throw legacyErr;
-        return;
-      }
-      throw error;
+      throw new Error(error.message || 'Failed to update member role.');
     }
   },
 
-  async removeTeamMemberOrInvite(targetId: string, isInvite = false): Promise<void> {
-    if (!isSupabaseConfigured) throw new Error('Supabase is not configured.');
+  async revokeTeamLicense(licenseId: string): Promise<void> {
+    if (!isSupabaseConfigured || !getAppSessionToken()) {
+      throw new Error('Active session required to revoke a license.');
+    }
 
-    const { error } = await supabase.rpc('remove_team_member_or_invite', {
-      p_target_id: targetId,
-      p_is_invite: isInvite
+    const { error } = await supabase.rpc('app_revoke_license', {
+      p_license_id: licenseId
     });
 
     if (error) {
       if (isMissingSchemaError(error)) {
-        throw new Error('Database team tables/functions are not installed on Supabase yet.');
+        throw new Error('Database license tables are not installed on Supabase yet.');
       }
-      throw error;
+      throw new Error(error.message || 'Failed to revoke team license.');
     }
-  },
-
-  async getMyWorkspacesAndProjects(): Promise<{
-    workspaces: AccessibleWorkspace[];
-    schemaMissing: boolean;
-  }> {
-    if (!isSupabaseConfigured) {
-      return { workspaces: [], schemaMissing: false };
-    }
-
-    const { data, error } = await supabase.rpc('get_my_workspaces_and_projects');
-    if (error) {
-      if (isMissingSchemaError(error)) {
-        return { workspaces: [], schemaMissing: true };
-      }
-      console.warn('[teamService.getMyWorkspacesAndProjects]', error.message);
-      return { workspaces: [], schemaMissing: false };
-    }
-
-    const workspaces: AccessibleWorkspace[] = Array.isArray(data)
-      ? data.map((w: any) => ({
-          organization_id: w.organization_id,
-          organization_name: w.organization_name,
-          role: (w.role || 'member') as UserRole,
-          plan: w.plan || 'standard',
-          subscription_status: w.subscription_status || 'active',
-          trial_ends_at: w.trial_ends_at,
-          is_personal: Boolean(w.is_personal),
-          is_active: Boolean(w.is_active),
-          projects: Array.isArray(w.projects) ? w.projects : []
-        }))
-      : [];
-
-    return { workspaces, schemaMissing: false };
-  },
-
-  async switchActiveOrganization(targetOrgId: string): Promise<any> {
-    if (!isSupabaseConfigured) throw new Error('Supabase is not configured.');
-    const { data, error } = await supabase.rpc('switch_active_organization', {
-      p_target_org_id: targetOrgId
-    });
-    if (error) throw error;
-    return data;
   }
 };

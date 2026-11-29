@@ -71,7 +71,7 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
       'photos',
       'company_settings'
     ],
-    projectLimit: 1,
+    projectLimit: 2,
     userLimit: 2
   },
   professional: {
@@ -101,7 +101,7 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
       'data_export',
       'company_settings'
     ],
-    projectLimit: 3,
+    projectLimit: 5,
     userLimit: 3
   },
   enterprise: {

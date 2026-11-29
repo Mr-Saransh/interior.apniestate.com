@@ -1,4 +1,4 @@
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, isValidUuid } from '../lib/supabase';
 import { ChangeRequest, ChangeRequestEvent, ChangeRequestStatus } from '../types';
 import { createShareToken, hashShareToken } from '../utils/shareTokens';
 
@@ -55,7 +55,7 @@ function mapRequest(row: any): ChangeRequest {
 
 export const changeRequestService = {
   async getChangeRequests(organizationId: string): Promise<ChangeRequest[]> {
-    if (!isSupabaseConfigured) return [];
+    if (!isSupabaseConfigured || !isValidUuid(organizationId)) return [];
     try {
       const { data, error } = await supabase
         .from('change_requests')

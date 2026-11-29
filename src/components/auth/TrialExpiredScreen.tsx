@@ -110,7 +110,7 @@ export const TrialExpiredScreen: React.FC = () => {
                 onClick={() => switchWorkspace(activeInvitedWorkspaces[0].organization_id)}
                 className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shrink-0 cursor-pointer flex items-center gap-1.5"
               >
-                <span>Open Invited Workspace</span>
+                <span>Open Licensed Workspace</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

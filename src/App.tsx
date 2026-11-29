@@ -75,13 +75,7 @@ const MainContent: React.FC = () => {
   } = useAuth();
 
   const [unauthView, setUnauthView] = useState<'landing' | 'auth'>('landing');
-  const [activeScreenOverride, setActiveScreenOverride] = useState<'subscription' | 'create-studio' | null>(null);
-
-  useEffect(() => {
-    const onOpenCreateStudio = () => setActiveScreenOverride('create-studio');
-    window.addEventListener('apni_estate_open_create_studio', onOpenCreateStudio);
-    return () => window.removeEventListener('apni_estate_open_create_studio', onOpenCreateStudio);
-  }, []);
+  const [activeScreenOverride, setActiveScreenOverride] = useState<'subscription' | null>(null);
 
   // Check URL routes & tokens
   const urlPath = window.location.pathname;
@@ -192,15 +186,14 @@ const MainContent: React.FC = () => {
     );
   }
 
-  // 5. Authenticated Step 2: Incomplete Profile Setup OR Creating Own Studio
-  if (currentUser.status === 'pending_profile' || activeScreenOverride === 'create-studio') {
+  // 5. Authenticated Step 2: Incomplete Studio Profile Setup (Owners only)
+  if (currentUser.status === 'pending_profile') {
     return (
       <ProfileSetupScreen
         currentUser={currentUser}
-        forcePersonalStudio={activeScreenOverride === 'create-studio'}
-        onComplete={({ joinedInvitedWorkspace }) => {
+        onComplete={() => {
           refreshProfile();
-          setActiveScreenOverride(joinedInvitedWorkspace ? null : 'subscription');
+          setActiveScreenOverride('subscription');
         }}
         onSignOut={() => {
           setActiveScreenOverride(null);

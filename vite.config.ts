@@ -8,9 +8,8 @@ const ROUTE_MAP: Record<string, string> = {
   '/api/auth/send-otp': 'api/auth/send-otp.js',
   '/api/auth/verify-otp': 'api/auth/verify-otp.js',
   '/api/auth/complete-signup': 'api/auth/complete-signup.js',
-  '/api/auth/login-with-otp': 'api/auth/login-with-otp.js',
   '/api/auth/send-approval-email': 'api/auth/send-approval-email.js',
-  '/api/team/invite': 'api/team/invite.js',
+  '/api/team/send-license-email': 'api/team/send-license-email.js',
   '/api/admin/users': 'api/admin/users.js',
 };
 

@@ -1,4 +1,4 @@
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, isValidUuid } from '../lib/supabase';
 import { MaterialWastage } from '../types';
 
 function mapWastage(row: any): MaterialWastage {
@@ -21,7 +21,7 @@ function mapWastage(row: any): MaterialWastage {
 
 export const wastageService = {
   async getWastage(projectId: string): Promise<MaterialWastage[]> {
-    if (!isSupabaseConfigured) throw new Error('Supabase is not configured.');
+    if (!isSupabaseConfigured || !isValidUuid(projectId)) return [];
     const { data, error } = await supabase
       .from('material_wastage')
       .select('*, materials(name, unit), profiles(full_name)')

@@ -30,7 +30,7 @@ import {
   CreditCard,
   Crown
 } from 'lucide-react';
-import { userService, RegisteredUser } from '../services/userService';
+import { RegisteredUser } from '../services/userService';
 
 const ADMIN_PASSCODE = '1221';
 const SESSION_AUTH_KEY = 'apni_estate_admin_auth_unlocked';
@@ -47,8 +47,11 @@ export const AdminPortalPage: React.FC = () => {
   const [passcode, setPasscode] = useState('');
   const [passcodeError, setPasscodeError] = useState<string | null>(null);
 
-  // User directory state
-  const [users, setUsers] = useState<RegisteredUser[]>(() => userService.getUsers());
+  // User directory state from Supabase Admin API
+  const [users, setUsers] = useState<RegisteredUser[]>([]);
+  const [serverConfigured, setServerConfigured] = useState<boolean>(true);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [loadingUsers, setLoadingUsers] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterTab, setFilterTab] = useState<'all' | 'pending' | 'active_trial' | 'active' | 'rejected'>('all');
   
@@ -56,18 +59,32 @@ export const AdminPortalPage: React.FC = () => {
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
 
-  // Refresh users list from service
-  const refreshUsers = () => {
-    setUsers(userService.getUsers());
+  const refreshUsers = async () => {
+    setLoadingUsers(true);
+    setAdminError(null);
+    try {
+      const res = await fetch('/api/admin/users', {
+        headers: { 'x-admin-passcode': ADMIN_PASSCODE }
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAdminError(data.error || 'Failed to load accounts.');
+        return;
+      }
+      setServerConfigured(data.configured !== false);
+      setUsers(data.users || []);
+    } catch (err: any) {
+      setAdminError(err?.message || 'Unable to connect to admin backend.');
+    } finally {
+      setLoadingUsers(false);
+    }
   };
 
   useEffect(() => {
-    const handleUpdate = () => {
-      setUsers(userService.getUsers());
-    };
-    window.addEventListener('apni_estate_users_updated', handleUpdate);
-    return () => window.removeEventListener('apni_estate_users_updated', handleUpdate);
-  }, []);
+    if (isAuthenticated) {
+      refreshUsers();
+    }
+  }, [isAuthenticated]);
 
   // Passcode verification
   const handleUnlock = (e: React.FormEvent) => {
@@ -98,9 +115,23 @@ export const AdminPortalPage: React.FC = () => {
     setActionSuccess(null);
 
     try {
-      const updated = await userService.approveFreeTrial(user.email);
-      refreshUsers();
-      setActionSuccess(`Successfully approved 7-day trial for "${updated.fullName || updated.email}". Confirmation email has been sent to ${updated.email}.`);
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': ADMIN_PASSCODE
+        },
+        body: JSON.stringify({
+          action: 'approve_trial',
+          userId: user.id,
+          email: user.email,
+          plan: user.plan || 'standard'
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Approval failed');
+      await refreshUsers();
+      setActionSuccess(`Successfully approved 7-day trial for "${user.fullName || user.email}". Confirmation email sent.`);
     } catch (err: any) {
       alert(`Approval error: ${err.message || 'Failed to approve'}`);
     } finally {
@@ -109,25 +140,74 @@ export const AdminPortalPage: React.FC = () => {
   };
 
   // Quick action: activate full paid subscription
-  const handleActivatePaid = (user: RegisteredUser, plan: 'standard' | 'professional' | 'prime' = 'professional') => {
-    userService.activateSubscription(user.email, plan);
-    refreshUsers();
-    setActionSuccess(`Activated ${plan.toUpperCase()} paid subscription for ${user.fullName || user.email}.`);
+  const handleActivatePaid = async (user: RegisteredUser, plan: 'standard' | 'professional' | 'prime' = 'professional') => {
+    setActionLoadingId(user.id);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': ADMIN_PASSCODE
+        },
+        body: JSON.stringify({
+          action: 'activate_subscription',
+          userId: user.id,
+          email: user.email,
+          plan
+        })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to activate subscription');
+      await refreshUsers();
+      setActionSuccess(`Activated ${plan.toUpperCase()} paid subscription for ${user.fullName || user.email}.`);
+    } catch (err: any) {
+      alert(err.message || 'Activation failed');
+    } finally {
+      setActionLoadingId(null);
+    }
   };
 
   // Quick action: reject trial
-  const handleReject = (user: RegisteredUser) => {
-    if (confirm(`Reject trial request for ${user.fullName || user.email}?`)) {
-      userService.rejectTrial(user.email, 'Rejected by Administrator');
-      refreshUsers();
+  const handleReject = async (user: RegisteredUser) => {
+    if (!confirm(`Reject trial request for ${user.fullName || user.email}?`)) return;
+    setActionLoadingId(user.id);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': ADMIN_PASSCODE
+        },
+        body: JSON.stringify({ action: 'reject', userId: user.id })
+      });
+      if (!res.ok) throw new Error('Reject failed');
+      await refreshUsers();
+    } catch (err: any) {
+      alert(err.message || 'Reject error');
+    } finally {
+      setActionLoadingId(null);
     }
   };
 
   // Quick action: delete record
-  const handleDelete = (user: RegisteredUser) => {
-    if (confirm(`Permanently delete record for ${user.email}? This cannot be undone.`)) {
-      userService.deleteUser(user.email);
-      refreshUsers();
+  const handleDelete = async (user: RegisteredUser) => {
+    if (!confirm(`Permanently delete account ${user.email}? This cannot be undone.`)) return;
+    setActionLoadingId(user.id);
+    try {
+      const res = await fetch('/api/admin/users', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-passcode': ADMIN_PASSCODE
+        },
+        body: JSON.stringify({ action: 'delete', userId: user.id })
+      });
+      if (!res.ok) throw new Error('Delete failed');
+      await refreshUsers();
+    } catch (err: any) {
+      alert(err.message || 'Delete error');
+    } finally {
+      setActionLoadingId(null);
     }
   };
 
@@ -289,6 +369,23 @@ export const AdminPortalPage: React.FC = () => {
 
       {/* ── Main Content Container ── */}
       <main className="max-w-7xl mx-auto px-4 sm:px-8 pt-8 space-y-6">
+        {!serverConfigured && (
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 text-xs sm:text-sm font-medium flex items-start gap-2.5 shadow-xs">
+            <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <strong className="block font-bold">Server Admin Key Required</strong>
+              Add <code className="bg-white px-1.5 py-0.5 rounded border border-amber-200 font-mono text-xs">SUPABASE_SERVICE_ROLE_KEY</code> to your Vercel / environment variables and run <code className="bg-white px-1.5 py-0.5 rounded border border-amber-200 font-mono text-xs">supabase/COMPLETE_SETUP.sql</code> in Supabase SQL Editor to view and approve registered accounts across all users.
+            </div>
+          </div>
+        )}
+
+        {adminError && (
+          <div className="p-4 rounded-2xl bg-rose-50 border border-rose-300 text-rose-900 text-xs sm:text-sm font-medium flex items-center gap-2.5">
+            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+            <span>{adminError}</span>
+          </div>
+        )}
+
         {/* Banner Alert for Actions */}
         {actionSuccess && (
           <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 shadow-xs">

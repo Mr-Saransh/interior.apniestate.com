@@ -161,16 +161,25 @@ export const Sidebar: React.FC = () => {
     if (!profile) return 'Studio Owner';
     switch (profile.role) {
       case 'owner': return 'Studio Owner';
+      case 'admin': return 'Studio Admin';
       case 'designer': return 'Lead Designer';
       case 'supervisor': return 'Site Supervisor';
-      default: return 'Studio Owner';
+      case 'member': return 'Team Member';
+      default: return 'Team Member';
     }
   };
 
   const displayName = profile?.full_name || currentUser?.fullName || 'Studio Owner';
   const studioName = organization?.name || currentUser?.studioName || 'My Studio';
   const planInfo = getPlanDetails(organization?.plan);
-  const planDisplayName = planInfo?.name ? planInfo.name.toUpperCase() : 'PROFESSIONAL';
+  const rawPlan = (organization?.plan || 'standard').toLowerCase();
+  const planDisplayName = rawPlan === 'prime'
+    ? 'PRIME'
+    : rawPlan === 'standard'
+    ? 'STANDARD'
+    : planInfo?.name
+    ? planInfo.name.toUpperCase()
+    : 'STANDARD';
 
   const handleNavClick = (pageId: NavigationPage) => {
     setCurrentPage(pageId);

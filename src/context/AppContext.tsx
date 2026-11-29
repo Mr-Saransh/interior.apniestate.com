@@ -62,8 +62,9 @@ import { photoService, UploadPhotoInput } from '../services/photoService';
 import { leadService } from '../services/leadService';
 import { taskService } from '../services/taskService';
 import { documentService } from '../services/documentService';
-import { teamService } from '../services/teamService';
-import { userService } from '../services/userService';
+import { teamService, InviteTeamMemberResult } from '../services/teamService';
+import { getPlanProjectLimit, getPlanDisplayName } from '../utils/teamLimits';
+import { supabase } from '../lib/supabase';
 import { vendorService } from '../services/vendorService';
 import { paymentService } from '../services/paymentService';
 import { purchaseService } from '../services/purchaseService';
@@ -232,14 +233,15 @@ interface AppContextType {
   deleteDocument: (id: string, storagePath?: string) => Promise<void>;
 
   // Team Actions
-  addTeamMember: (memberData: {
-    fullName: string;
+  inviteTeamMember: (memberData: {
     email: string;
     role: UserRole;
-    phone?: string;
-  }) => Promise<{ tempPassword: string; member: StaffMember }>;
+    projectId?: string | null;
+    projectName?: string | null;
+  }) => Promise<InviteTeamMemberResult>;
   updateMemberRole: (profileId: string, newRole: UserRole) => Promise<void>;
-  deleteTeamMember: (memberId: string) => Promise<void>;
+  deleteTeamMember: (memberId: string, isInvite?: boolean) => Promise<void>;
+  switchWorkspaceAndOpenProject: (organizationId: string, projectId?: string) => Promise<void>;
 
   // Vendor Actions
   addVendor: (vendor: Partial<Vendor>) => Promise<Vendor>;
@@ -495,13 +497,13 @@ export const getTenantStorageKey = (
 };
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { organization, profile, currentUser, user, isAuthenticated, isDemoMode } = useAuth();
+  const { organization, profile, currentUser, user, isAuthenticated, isDemoMode, switchWorkspace, refreshWorkspaces } = useAuth();
 
   // Exactly one demo account: apni@gmail.com
   const isDemoAccount = Boolean(isDemoMode || (currentUser && currentUser.email.toLowerCase() === 'apni@gmail.com'));
-  const activeTenantId = isDemoAccount 
-    ? 'demo' 
-    : (currentUser?.id || organization?.id || profile?.organization_id || user?.id || null);
+  const activeTenantId = isDemoAccount
+    ? 'demo'
+    : (organization?.id || profile?.organization_id || currentUser?.organizationId || currentUser?.id || user?.id || null);
   const isRealTenant = !isDemoAccount && Boolean(activeTenantId && activeTenantId !== 'demo');
 
   const [workspaceMode, setWorkspaceModeState] = useState<WorkspaceMode>(() => {
@@ -704,29 +706,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         created_at: currentUser?.registeredAt || new Date().toISOString()
       };
       const saved = localStorage.getItem(`apni_estate_tenant_${activeTenantId}_team`);
-      let list: StaffMember[] = [defaultOwner];
-      if (saved) {
-        try {
-          const parsed = (JSON.parse(saved) || []).filter((m: any) => !isDemoStaffItem(m));
-          if (parsed.length > 0) list = parsed;
-        } catch {}
+      if (!saved) return [defaultOwner];
+      try {
+        const parsed = (JSON.parse(saved) || []).filter((m: any) => !isDemoStaffItem(m));
+        return parsed.length > 0 ? parsed : [defaultOwner];
+      } catch {
+        return [defaultOwner];
       }
-      const registeredTeam = userService.getTeamMembersByOrganization(activeTenantId);
-      for (const reg of registeredTeam) {
-        if (!list.some(m => m.id === reg.id || (reg.email && m.email?.toLowerCase() === reg.email.toLowerCase()))) {
-          list.push({
-            id: reg.id,
-            organization_id: activeTenantId,
-            full_name: reg.fullName,
-            email: reg.email,
-            role: reg.role || 'member',
-            phone: reg.phone || '',
-            status: 'Active',
-            created_at: reg.registeredAt
-          });
-        }
-      }
-      return list;
     }
     return [];
   });
@@ -1062,21 +1048,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           if (parsed.length > 0) loadedTeam = parsed;
         } catch {}
       }
-      const registeredTeam = userService.getTeamMembersByOrganization(activeTenantId);
-      for (const reg of registeredTeam) {
-        if (!loadedTeam.some(m => m.id === reg.id || (reg.email && m.email?.toLowerCase() === reg.email.toLowerCase()))) {
-          loadedTeam.push({
-            id: reg.id,
-            organization_id: activeTenantId,
-            full_name: reg.fullName,
-            email: reg.email,
-            role: reg.role || 'member',
-            phone: reg.phone || '',
-            status: 'Active',
-            created_at: reg.registeredAt
-          });
-        }
-      }
       setTeamMembers(loadedTeam);
       localStorage.setItem(`${prefix}team`, JSON.stringify(loadedTeam));
 
@@ -1169,22 +1140,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [isRealTenant, activeTenantId, isDemoAccount, profile?.id, profile?.full_name, currentUser?.id, currentUser?.fullName, currentUser?.email]);
 
-  // Load Remote Data from Supabase only when Supabase is explicitly configured & active
+  // Load Remote Data from Supabase when connected (skip for isolated demo mode)
   const loadRemoteData = useCallback(async () => {
-    if (!isSupabaseConfigured || !isAuthenticated || !organization?.id) {
+    if (isDemoAccount || !isSupabaseConfigured || !isAuthenticated || !organization?.id) {
       return;
     }
 
     setLoadingData(true);
     try {
+      // Probe schema readiness so we never overwrite local state when SQL setup hasn't run yet
+      const { error: schemaProbeErr } = await supabase
+        .from('projects')
+        .select('id')
+        .eq('organization_id', organization.id)
+        .limit(1);
+
+      if (schemaProbeErr) {
+        console.warn('[AppContext] Supabase schema not ready yet:', schemaProbeErr.message);
+        return;
+      }
+
       const [
-        remoteClients, 
-        remoteProjects, 
-        remoteExpenses, 
-        remoteBOQ, 
-        remoteLeads, 
-        remoteTasks, 
-        remoteTeam, 
+        remoteClients,
+        remoteProjects,
+        remoteExpenses,
+        remoteBOQ,
+        remoteLeads,
+        remoteTasks,
+        remoteTeam,
         remoteDocs,
         remoteVendors,
         remotePayments,
@@ -1203,77 +1186,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         purchaseService.getPurchases(organization.id).catch(() => [])
       ]);
 
-      // Only override local cache if remote actually has records
-      if (remoteProjects && remoteProjects.length > 0) {
-        const projectsWithAuthoritativeFinancials = remoteProjects.map(p => {
-          const spent = calculateProjectSpent(p.id, remoteExpenses);
-          
-          const updatedRooms = (p.rooms || []).map(r => {
-            const roomSpent = remoteExpenses
-              .filter(e => e.room_id === r.id)
-              .reduce((sum, e) => sum + e.amount, 0);
-            return {
-              ...r,
-              spent: roomSpent
-            };
-          });
-
-          return {
-            ...p,
-            spent,
-            rooms: updatedRooms,
-            boq_items: remoteBOQ.filter(b => b.project_id === p.id)
-          };
+      const projectsWithAuthoritativeFinancials = (remoteProjects || []).map(p => {
+        const spent = calculateProjectSpent(p.id, remoteExpenses);
+        const updatedRooms = (p.rooms || []).map(r => {
+          const roomSpent = remoteExpenses
+            .filter(e => e.room_id === r.id)
+            .reduce((sum, e) => sum + e.amount, 0);
+          return { ...r, spent: roomSpent };
         });
 
-        setClients(remoteClients);
-        setProjects(projectsWithAuthoritativeFinancials);
-        setExpenses(remoteExpenses);
-        setBoqItems(remoteBOQ);
-        setLeads(remoteLeads);
-        setTasks(remoteTasks);
-        setTeamMembers(isDemoAccount ? remoteTeam : remoteTeam.filter(m => !isDemoStaffItem(m)));
-        setDocuments(remoteDocs);
-        setVendors(remoteVendors);
-        setClientPayments(remotePayments);
-        setPurchases(remotePurchases);
+        return {
+          ...p,
+          spent,
+          rooms: updatedRooms,
+          boq_items: remoteBOQ.filter(b => b.project_id === p.id)
+        };
+      });
 
-        const activeProjId = selectedProjectId || projectsWithAuthoritativeFinancials[0]?.id;
-        if (activeProjId) {
-          try {
-            const [remoteMats, remoteTx, remoteMilestones, remoteDpr, remotePhotos] = await Promise.all([
-              materialService.getMaterials(activeProjId).catch(() => []),
-              materialService.getMaterialTransactions(activeProjId).catch(() => []),
-              milestoneService.getMilestones(activeProjId).catch(() => []),
-              dailyUpdateService.getDailyUpdates(activeProjId).catch(() => []),
-              photoService.getProjectPhotos(activeProjId).catch(() => [])
-            ]);
-            setMaterials(remoteMats);
-            setMaterialTransactions(remoteTx);
-            setMilestones(remoteMilestones);
-            setDailyUpdates(remoteDpr);
-            setProjectPhotos(remotePhotos);
-          } catch (opErr) {
-            console.warn('[AppContext] Operational data load note:', opErr);
-          }
-        }
-
-        if (!selectedProjectId || !projectsWithAuthoritativeFinancials.some(p => p.id === selectedProjectId)) {
-          setSelectedProjectId(projectsWithAuthoritativeFinancials[0].id);
-        }
+      setClients(remoteClients);
+      setProjects(projectsWithAuthoritativeFinancials);
+      setExpenses(remoteExpenses);
+      setBoqItems(remoteBOQ);
+      setLeads(remoteLeads);
+      setTasks(remoteTasks);
+      if (remoteTeam.length > 0) {
+        setTeamMembers(remoteTeam.filter(m => !isDemoStaffItem(m)));
       }
+      setDocuments(remoteDocs);
+      setVendors(remoteVendors);
+      setClientPayments(remotePayments);
+      setPurchases(remotePurchases);
+
+      setSelectedProjectId((prevProjId) => {
+        if (prevProjId && projectsWithAuthoritativeFinancials.some(p => p.id === prevProjId)) {
+          return prevProjId;
+        }
+        return projectsWithAuthoritativeFinancials[0]?.id || null;
+      });
     } catch (err) {
       console.warn('[AppContext] Supabase remote sync skipped (using local cache):', err);
     } finally {
       setLoadingData(false);
     }
-  }, [isAuthenticated, organization?.id, selectedProjectId]);
+  }, [isDemoAccount, isAuthenticated, organization?.id]);
 
   useEffect(() => {
-    if (isSupabaseConfigured && isAuthenticated && organization?.id) {
+    if (!isDemoAccount && isSupabaseConfigured && isAuthenticated && organization?.id) {
       loadRemoteData();
     }
-  }, [isAuthenticated, organization?.id, loadRemoteData]);
+  }, [isDemoAccount, isAuthenticated, organization?.id, loadRemoteData]);
+
+  // Fetch per-project operational datasets whenever selectedProjectId switches
+  useEffect(() => {
+    if (isDemoAccount || !isSupabaseConfigured || !isAuthenticated || !organization?.id || !selectedProjectId) {
+      return;
+    }
+    let active = true;
+    (async () => {
+      try {
+        const [remoteMats, remoteTx, remoteMilestones, remoteDpr, remotePhotos] = await Promise.all([
+          materialService.getMaterials(selectedProjectId).catch(() => []),
+          materialService.getMaterialTransactions(selectedProjectId).catch(() => []),
+          milestoneService.getMilestones(selectedProjectId).catch(() => []),
+          dailyUpdateService.getDailyUpdates(selectedProjectId).catch(() => []),
+          photoService.getProjectPhotos(selectedProjectId).catch(() => [])
+        ]);
+        if (!active) return;
+        setMaterials(remoteMats);
+        setMaterialTransactions(remoteTx);
+        setMilestones(remoteMilestones);
+        setDailyUpdates(remoteDpr);
+        setProjectPhotos(remotePhotos);
+      } catch (opErr) {
+        console.warn('[AppContext] Operational data load note:', opErr);
+      }
+    })();
+    return () => { active = false; };
+  }, [isDemoAccount, isAuthenticated, organization?.id, selectedProjectId]);
 
   // Continuously sync all application state to tenant-scoped LocalStorage so data is never lost
   useEffect(() => {
@@ -1713,60 +1702,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // ============================================================================
-  // TEAM ACTIONS
+  // TEAM ACTIONS & MULTI-WORKSPACE SWITCHING
   // ============================================================================
-  const addTeamMember = async (memberData: {
-    fullName: string;
+  const inviteTeamMember = async (memberData: {
     email: string;
     role: UserRole;
-    phone?: string;
-  }): Promise<{ tempPassword: string; member: StaffMember }> => {
-    const orgId = activeTenantId || organization?.id || `org_${currentUser?.id || 'default'}`;
+    projectId?: string | null;
+    projectName?: string | null;
+  }): Promise<InviteTeamMemberResult> => {
+    const orgId = organization?.id || activeTenantId || '';
     const studioName = organization?.name || currentUser?.studioName || 'Your Studio';
-    const inviterName = currentUser?.fullName || profile?.full_name || 'Studio Owner';
-    const currentPlan = organization?.plan || currentUser?.plan || 'standard';
+    const inviterName = profile?.full_name || currentUser?.fullName || 'Studio Owner';
 
-    // Count created (non-owner) members
-    const nonOwnerMembers = teamMembers.filter(m => m.role !== 'owner' && m.id !== profile?.id && m.id !== currentUser?.id);
-    const result = await teamService.createTeamMember({
+    const result = await teamService.inviteTeamMember({
       email: memberData.email,
-      fullName: memberData.fullName,
       role: memberData.role,
-      phone: memberData.phone,
       organizationId: orgId,
       studioName,
       inviterName,
-      currentPlan,
-      existingMemberCount: nonOwnerMembers.length
+      projectId: memberData.projectId || null,
+      projectName: memberData.projectName || null
     });
 
-    setTeamMembers(prev => {
-      const filtered = prev.filter(m => m.id !== result.member.id && m.email?.toLowerCase() !== result.member.email?.toLowerCase());
-      return [...filtered, result.member];
-    });
+    // Reload authoritative team + pending invites from backend
+    if (orgId) {
+      const refreshed = await teamService.getTeamMembers(orgId).catch(() => []);
+      if (refreshed.length > 0) {
+        setTeamMembers(isDemoAccount ? refreshed : refreshed.filter(m => !isDemoStaffItem(m)));
+      }
+    }
 
     return result;
   };
 
   const updateMemberRole = async (profileId: string, newRole: UserRole): Promise<void> => {
-    if (isSupabaseConfigured && organization?.id) {
-      try {
-        await teamService.updateMemberRole(profileId, newRole);
-      } catch (e: any) {
-        console.warn('[AppContext] Supabase updateMemberRole fallback:', e?.message);
-      }
+    if (!isDemoAccount && isSupabaseConfigured && organization?.id) {
+      await teamService.updateMemberRole(profileId, newRole);
     }
     setTeamMembers(prev => prev.map(m => m.id === profileId ? { ...m, role: newRole } : m));
   };
 
-  const deleteTeamMember = async (memberId: string): Promise<void> => {
+  const deleteTeamMember = async (memberId: string, isInvite = false): Promise<void> => {
     const target = teamMembers.find(m => m.id === memberId);
-    if (target?.role === 'owner') {
+    if (target?.role === 'owner' && !target?.is_invite) {
       throw new Error('Primary Owner account cannot be removed.');
     }
-    const orgId = activeTenantId || organization?.id;
-    await teamService.deleteTeamMember(memberId, target?.email, orgId);
+    if (!isDemoAccount && isSupabaseConfigured && organization?.id) {
+      await teamService.removeTeamMemberOrInvite(memberId, Boolean(isInvite || target?.is_invite));
+    }
     setTeamMembers(prev => prev.filter(m => m.id !== memberId));
+  };
+
+  const switchWorkspaceAndOpenProject = async (organizationId: string, projectId?: string): Promise<void> => {
+    if (!isDemoAccount && organizationId && organizationId !== organization?.id) {
+      await switchWorkspace(organizationId);
+    }
+    if (projectId) {
+      setSelectedProjectId(projectId);
+      setInitialProjectDetailTab('Overview');
+      setCurrentPage('project-detail');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      setCurrentPage('overview');
+    }
   };
 
   // ============================================================================
@@ -2075,6 +2073,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // PROJECT CRUD
   // ============================================================================
   const addProject = async (newProjectData: Omit<Project, 'id' | 'spent' | 'progress'>): Promise<Project> => {
+    if (!isDemoAccount) {
+      const activePlan = organization?.plan || currentUser?.plan || 'standard';
+      const projectLimit = getPlanProjectLimit(activePlan);
+      if (projectLimit !== null && projects.length >= projectLimit) {
+        throw new Error(
+          `Project limit reached: Your ${getPlanDisplayName(activePlan)} supports up to ${projectLimit} project${projectLimit > 1 ? 's' : ''}. Upgrade your plan to add more projects.`
+        );
+      }
+    }
+
     const budget = Number(newProjectData.budget) || 0;
     const todayIso = new Date().toISOString().split('T')[0];
     const defaultDeadline = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
@@ -2129,6 +2137,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setProjects(prev => [finalProject, ...prev]);
     setSelectedProjectId(finalProject.id);
+
+    if (!isDemoAccount) {
+      refreshWorkspaces().catch(() => {});
+    }
 
     try {
       confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
@@ -3222,9 +3234,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteTask,
         addDocument,
         deleteDocument,
-        addTeamMember,
+        inviteTeamMember,
         updateMemberRole,
         deleteTeamMember,
+        switchWorkspaceAndOpenProject,
         addVendor,
         updateVendor,
         deleteVendor,

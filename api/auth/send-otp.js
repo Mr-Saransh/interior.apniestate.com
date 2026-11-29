@@ -1,11 +1,12 @@
 import crypto from 'crypto';
-import nodemailer from 'nodemailer';
-
-function signOtpToken(email, code, expiresAt, secret) {
-  const payload = Buffer.from(JSON.stringify({ email, code, expiresAt })).toString('base64url');
-  const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
-  return `${payload}.${sig}`;
-}
+import {
+  parseBody,
+  getOtpSecret,
+  signOtpToken,
+  getSmtpConfig,
+  getSupabaseAdmin,
+  findAuthUserByEmail
+} from '../_lib/serverHelpers.js';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -13,40 +14,40 @@ export default async function handler(req, res) {
   }
 
   try {
-    const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
-    const { email, type } = body;
+    const body = parseBody(req);
+    const { email, type = 'signin' } = body;
     const cleanEmail = (email || '').toLowerCase().trim();
 
     if (!cleanEmail || !cleanEmail.includes('@')) {
       return res.status(400).json({ error: 'Valid email address is required.' });
     }
 
-    const smtpUser = process.env.SMTP_EMAIL || 'tech@apniestate.com';
-    const smtpPass = process.env.SMTP_APP_PASSWORD || '';
-    const otpSecret = process.env.OTP_SECRET || smtpPass || 'apni-estate-interiors-otp-secret';
+    const supabaseAdmin = getSupabaseAdmin();
+    if (supabaseAdmin) {
+      const existingUser = await findAuthUserByEmail(supabaseAdmin, cleanEmail);
+      if (type === 'signin' && !existingUser) {
+        return res.status(404).json({
+          error: 'No account found with this email. Please create an account first.'
+        });
+      }
+      if (type === 'signup' && existingUser) {
+        return res.status(409).json({
+          error: 'An account with this email already exists. Please switch to Sign In.'
+        });
+      }
+    }
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    const expiresAt = Date.now() + 10 * 60 * 1000;
-    const token = signOtpToken(cleanEmail, otp, expiresAt, otpSecret);
-
-    if (!smtpPass) {
-      return res.status(200).json({
-        success: true,
-        message: 'Verification code generated (configure SMTP_APP_PASSWORD in Vercel for live email delivery).',
-        token,
-        previewCode: otp,
+    const { smtpUser, transporter } = getSmtpConfig();
+    if (!transporter) {
+      return res.status(500).json({
+        error: 'Email service (SMTP_APP_PASSWORD) is not configured on the server.'
       });
     }
 
-    const transporter = nodemailer.createTransport({
-      host: 'smtp.zoho.in',
-      port: 587,
-      secure: false,
-      auth: {
-        user: smtpUser,
-        pass: smtpPass,
-      },
-    });
+    const otpSecret = getOtpSecret();
+    const otp = crypto.randomInt(100000, 999999).toString();
+    const expiresAt = Date.now() + 10 * 60 * 1000;
+    const token = signOtpToken(cleanEmail, otp, expiresAt, otpSecret);
 
     const subject = type === 'signup'
       ? 'Your Apni Estate Interiors Verification Code'
@@ -71,12 +72,12 @@ export default async function handler(req, res) {
       <body>
         <div class="card">
           <div class="logo">APNI ESTATE INTERIORS</div>
-          <h1>${type === 'signup' ? 'Welcome to Your Studio' : 'Sign in to Your Workspace'}</h1>
+          <h1>${type === 'signup' ? 'Verify Your Email Address' : 'Sign in to Your Workspace'}</h1>
           <p>Use the 6-digit verification code below to ${type === 'signup' ? 'complete your registration' : 'securely sign in to your interior studio account'}.</p>
           <div class="code-box">
             <div class="code">${otp}</div>
           </div>
-          <p style="font-size: 12px; color: #6B7280;">This code is valid for 10 minutes. If you did not request this code, you can safely ignore this email.</p>
+          <p style="font-size: 12px; color: #6B7280;">This code expires in 10 minutes. Do not share this code with anyone.</p>
           <div class="footer">
             © ${new Date().getFullYear()} Apni Estate Interiors. All rights reserved.
           </div>
@@ -85,31 +86,23 @@ export default async function handler(req, res) {
       </html>
     `;
 
-    try {
-      await transporter.sendMail({
-        from: `"Apni Estate Interiors" <${smtpUser}>`,
-        to: cleanEmail,
-        subject,
-        text: `Your Apni Estate Interiors verification code is: ${otp}. Valid for 10 minutes.`,
-        html: htmlContent,
-      });
+    await transporter.sendMail({
+      from: `"Apni Estate Interiors" <${smtpUser}>`,
+      to: cleanEmail,
+      subject,
+      text: `Your Apni Estate Interiors verification code is: ${otp}. Valid for 10 minutes.`,
+      html: htmlContent,
+    });
 
-      return res.status(200).json({
-        success: true,
-        message: 'Verification code sent to your email.',
-        token,
-      });
-    } catch (sendErr) {
-      console.error('[OTP] Vercel SMTP Send Error:', sendErr);
-      return res.status(200).json({
-        success: true,
-        message: 'Verification code generated.',
-        token,
-        previewCode: otp,
-      });
-    }
+    return res.status(200).json({
+      success: true,
+      message: `Verification code sent to ${cleanEmail}. Check your inbox.`,
+      token,
+    });
   } catch (err) {
-    return res.status(500).json({ error: err?.message || 'Failed to send OTP.' });
+    console.error('[OTP] Send error:', err);
+    return res.status(500).json({
+      error: err?.message || 'Failed to send verification code email. Please verify your email and try again.'
+    });
   }
 }
-

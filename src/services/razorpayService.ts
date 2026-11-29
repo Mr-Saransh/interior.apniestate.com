@@ -20,6 +20,7 @@ export const SUBSCRIPTION_PLANS: PlanDetails[] = [
     projectsLimit: 'Manage up to 1 PROJECT',
     description: 'Perfect for freelance interior designers managing individual site execution.',
     features: [
+      'Up to 2 Team Member Accounts',
       'Project & Task Management',
       'BOQ & Basic Costing',
       'Vendor & Purchase Management',
@@ -37,6 +38,7 @@ export const SUBSCRIPTION_PLANS: PlanDetails[] = [
     projectsLimit: 'Manage up to 3 PROJECTS',
     description: 'Comprehensive operational suite with advanced BOQ, vendor procurement & analytics.',
     features: [
+      'Up to 3 Team Member Accounts',
       'Everything in Standard, plus:',
       'Advanced BOQ & Costing',
       'Vendor & Purchase Management',
@@ -55,6 +57,7 @@ export const SUBSCRIPTION_PLANS: PlanDetails[] = [
     projectsLimit: 'Manage UNLIMITED PROJECTS',
     description: 'Enterprise power with multi-site control, margin analysis, and dedicated priority support.',
     features: [
+      'Up to 5 Team Member Accounts',
       'Everything in Professional, plus:',
       'Advanced Costing & Budget Control',
       'Multi-Site & Resource Management',

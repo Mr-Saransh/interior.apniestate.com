@@ -46,8 +46,7 @@ import { NotificationsDrawer } from './components/modals/NotificationsDrawer';
 import { BOQModal } from './components/modals/BOQModal';
 import { GenericQuotationModal } from './components/quotations/GenericQuotationModal';
 import { SpecificQuotationModal } from './components/quotations/SpecificQuotationModal';
-import { ChangePasswordModal } from './components/modals/ChangePasswordModal';
-import { Building2 } from 'lucide-react';
+import { Building2, Database, RefreshCw } from 'lucide-react';
 
 const MainContent: React.FC = () => {
   const { 
@@ -70,12 +69,19 @@ const MainContent: React.FC = () => {
     isAuthenticated, 
     currentUser, 
     isTrialExpired, 
+    supabaseSchemaMissing,
     signOut, 
     refreshProfile 
   } = useAuth();
 
   const [unauthView, setUnauthView] = useState<'landing' | 'auth'>('landing');
-  const [activeScreenOverride, setActiveScreenOverride] = useState<'subscription' | null>(null);
+  const [activeScreenOverride, setActiveScreenOverride] = useState<'subscription' | 'create-studio' | null>(null);
+
+  useEffect(() => {
+    const onOpenCreateStudio = () => setActiveScreenOverride('create-studio');
+    window.addEventListener('apni_estate_open_create_studio', onOpenCreateStudio);
+    return () => window.removeEventListener('apni_estate_open_create_studio', onOpenCreateStudio);
+  }, []);
 
   // Check URL routes & tokens
   const urlPath = window.location.pathname;
@@ -144,16 +150,62 @@ const MainContent: React.FC = () => {
     );
   }
 
-  // 5. Authenticated Step 2: Incomplete Studio Profile Setup
-  if (currentUser.status === 'pending_profile') {
+  // 4.5. Backend Schema Initialization Guard (when Supabase SQL setup has not been run yet)
+  if (supabaseSchemaMissing) {
+    return (
+      <div className="min-h-screen bg-[#F4F6FA] flex items-center justify-center p-4">
+        <div className="max-w-lg w-full bg-white border border-slate-200 rounded-3xl shadow-xl p-6 sm:p-8 space-y-5">
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center">
+            <Database className="w-6 h-6" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-bold text-slate-900">Supabase Database Setup Required</h2>
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Your account (<strong>{currentUser.email}</strong>) signed in successfully, but the database tables on Supabase have not been created yet (<code className="text-rose-600 bg-rose-50 px-1 rounded">PGRST205</code>).
+            </p>
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1.5">
+              <div className="font-bold text-slate-900">Quick Setup (1 Step):</div>
+              <div>1. Open your Supabase Dashboard → <strong>SQL Editor</strong>.</div>
+              <div>2. Paste and run <code className="font-mono bg-white px-1.5 py-0.5 rounded border">supabase/COMPLETE_SETUP.sql</code>.</div>
+              <div>3. Click Retry Connection below.</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => refreshProfile()}
+              className="flex-1 py-2.5 px-4 rounded-xl bg-[#1D4ED8] hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Retry Connection</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => signOut()}
+              className="py-2.5 px-4 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 5. Authenticated Step 2: Incomplete Profile Setup OR Creating Own Studio
+  if (currentUser.status === 'pending_profile' || activeScreenOverride === 'create-studio') {
     return (
       <ProfileSetupScreen
         currentUser={currentUser}
-        onComplete={() => {
+        forcePersonalStudio={activeScreenOverride === 'create-studio'}
+        onComplete={({ joinedInvitedWorkspace }) => {
           refreshProfile();
-          setActiveScreenOverride('subscription');
+          setActiveScreenOverride(joinedInvitedWorkspace ? null : 'subscription');
         }}
-        onSignOut={signOut}
+        onSignOut={() => {
+          setActiveScreenOverride(null);
+          signOut();
+        }}
       />
     );
   }
@@ -285,7 +337,6 @@ const MainContent: React.FC = () => {
       />
       <PricingModal />
       <NotificationsDrawer />
-      <ChangePasswordModal isOpen={Boolean(currentUser?.mustChangePassword)} isForced={true} />
     </AppLayout>
   );
 };

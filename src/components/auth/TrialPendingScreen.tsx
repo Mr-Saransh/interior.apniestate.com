@@ -20,7 +20,8 @@ import {
   Zap,
   HelpCircle
 } from 'lucide-react';
-import { RegisteredUser, userService } from '../../services/userService';
+import { RegisteredUser } from '../../services/userService';
+import { useAuth } from '../../context/AuthContext';
 
 interface TrialPendingScreenProps {
   currentUser: RegisteredUser;
@@ -35,9 +36,14 @@ export const TrialPendingScreen: React.FC<TrialPendingScreenProps> = ({
   onOpenSubscription,
   onSignOut
 }) => {
+  const { accessibleWorkspaces, switchWorkspace } = useAuth();
   const [checking, setChecking] = useState(false);
   const [lastChecked, setLastChecked] = useState<Date>(new Date());
   const [copiedEmail, setCopiedEmail] = useState(false);
+
+  const activeInvitedWorkspaces = accessibleWorkspaces.filter(
+    (w) => !w.is_personal && ['active', 'active_trial', 'trial'].includes((w.subscription_status || '').toLowerCase())
+  );
 
   // Auto poll every 15 seconds to check if admin approved the trial
   useEffect(() => {
@@ -120,6 +126,27 @@ export const TrialPendingScreen: React.FC<TrialPendingScreenProps> = ({
           </div>
 
           <div className="p-6 sm:p-8 space-y-6">
+            {activeInvitedWorkspaces.length > 0 && (
+              <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-blue-900">
+                    You already have access to {activeInvitedWorkspaces[0].organization_name}!
+                  </div>
+                  <div className="text-[11px] text-blue-700 mt-0.5">
+                    While your personal studio trial awaits approval, you can switch into your invited team workspace right away.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => switchWorkspace(activeInvitedWorkspaces[0].organization_id)}
+                  className="px-4 py-2 rounded-xl bg-[#1D4ED8] hover:bg-blue-700 text-white text-xs font-bold shrink-0 cursor-pointer flex items-center gap-1.5"
+                >
+                  <span>Enter {activeInvitedWorkspaces[0].organization_name}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
             {/* User Submission Summary Card */}
             <div className="bg-slate-50 rounded-2xl border border-slate-200 p-5 space-y-3">
               <div className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center justify-between">

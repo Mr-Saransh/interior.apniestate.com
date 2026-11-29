@@ -9,11 +9,10 @@ import { useAuth } from '../../context/AuthContext';
 import { Check, Sparkles, Zap, Building2, Crown, Settings, ArrowRight } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { razorpayService, SUBSCRIPTION_PLANS, SETUP_COST_INR, PlanDetails } from '../../services/razorpayService';
-import { userService } from '../../services/userService';
 
 export const PricingModal: React.FC = () => {
   const { isPricingModalOpen, setIsPricingModalOpen } = useApp();
-  const { currentUser, refreshProfile } = useAuth();
+  const { currentUser, refreshProfile, activateSubscription } = useAuth();
   const [processingPlanId, setProcessingPlanId] = useState<string | null>(null);
   const [successPlan, setSuccessPlan] = useState<string | null>(null);
 
@@ -25,13 +24,17 @@ export const PricingModal: React.FC = () => {
       customerName: currentUser?.fullName || 'Studio Owner',
       customerEmail: currentUser?.email || 'studio@apniestate.com',
       customerPhone: currentUser?.phone || '',
-      onSuccess: (paymentId) => {
-        setProcessingPlanId(null);
-        if (currentUser?.email) {
-          userService.activateSubscription(currentUser.email, plan.id, paymentId);
+      onSuccess: async (paymentId) => {
+        try {
+          await activateSubscription(plan.id, paymentId);
+          await refreshProfile();
+          setSuccessPlan(plan.name);
+        } catch (err: any) {
+          alert(err?.message || 'Payment succeeded, but plan activation failed.');
+          setProcessingPlanId(null);
+          return;
         }
-        refreshProfile();
-        setSuccessPlan(plan.name);
+        setProcessingPlanId(null);
         try {
           confetti({
             particleCount: 120,
@@ -45,7 +48,7 @@ export const PricingModal: React.FC = () => {
           setIsPricingModalOpen(false);
         }, 2500);
       },
-      onFailure: (err) => {
+      onFailure: () => {
         setProcessingPlanId(null);
         alert('Payment could not be completed. Please try again or contact support.');
       }

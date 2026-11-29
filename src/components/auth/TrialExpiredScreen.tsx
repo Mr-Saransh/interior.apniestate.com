@@ -16,11 +16,14 @@ import {
   Settings
 } from 'lucide-react';
 import { razorpayService, SUBSCRIPTION_PLANS, SETUP_COST_INR, PlanDetails } from '../../services/razorpayService';
-import { userService } from '../../services/userService';
 
 export const TrialExpiredScreen: React.FC = () => {
-  const { currentUser, organization, signOut, refreshProfile } = useAuth();
+  const { currentUser, organization, signOut, refreshProfile, activateSubscription, accessibleWorkspaces, switchWorkspace } = useAuth();
   const [processingPlanId, setProcessingPlanId] = useState<string | null>(null);
+
+  const activeInvitedWorkspaces = accessibleWorkspaces.filter(
+    (w) => !w.is_personal && ['active', 'active_trial', 'trial'].includes((w.subscription_status || '').toLowerCase())
+  );
 
   const handlePay = (plan: PlanDetails) => {
     setProcessingPlanId(plan.id);
@@ -30,14 +33,17 @@ export const TrialExpiredScreen: React.FC = () => {
       customerName: currentUser?.fullName || 'Studio Owner',
       customerEmail: currentUser?.email || 'studio@apniestate.com',
       customerPhone: currentUser?.phone || '',
-      onSuccess: (paymentId) => {
-        setProcessingPlanId(null);
-        if (currentUser?.email) {
-          userService.activateSubscription(currentUser.email, plan.id, paymentId);
+      onSuccess: async (paymentId) => {
+        try {
+          await activateSubscription(plan.id, paymentId);
+          await refreshProfile();
+        } catch (e: any) {
+          alert(e?.message || 'Failed to activate subscription.');
+        } finally {
+          setProcessingPlanId(null);
         }
-        refreshProfile();
       },
-      onFailure: (err) => {
+      onFailure: () => {
         setProcessingPlanId(null);
         alert('Payment could not be completed. Please try again or contact support.');
       }
@@ -90,6 +96,25 @@ export const TrialExpiredScreen: React.FC = () => {
           <p className="text-sm text-slate-300 leading-relaxed">
             Your projects, BOQs, client proposals, and expense records for <strong className="text-white">{currentUser?.studioName || 'your studio'}</strong> are safely preserved in our database. Choose a plan below to immediately resume full studio operations.
           </p>
+
+          {activeInvitedWorkspaces.length > 0 && (
+            <div className="mt-4 p-4 rounded-2xl bg-blue-950/60 border border-blue-500/40 flex flex-col sm:flex-row items-center justify-between gap-3 text-left">
+              <div>
+                <div className="text-xs font-bold text-blue-300 uppercase tracking-wider">Shared Team Access Ready</div>
+                <div className="text-xs text-slate-200 mt-0.5">
+                  You can immediately access <strong className="text-white">{activeInvitedWorkspaces[0].organization_name}</strong> as <span className="capitalize">{activeInvitedWorkspaces[0].role}</span>.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => switchWorkspace(activeInvitedWorkspaces[0].organization_id)}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shrink-0 cursor-pointer flex items-center gap-1.5"
+              >
+                <span>Open Invited Workspace</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Pricing Cards */}

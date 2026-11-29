@@ -5,7 +5,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { otpService } from '../../services/otpService';
-import { userService } from '../../services/userService';
 import { 
   Lock, 
   Mail, 
@@ -25,7 +24,7 @@ type AuthTab = 'signin' | 'signup';
 type SignInMethod = 'password' | 'otp';
 
 export const AuthScreen: React.FC = () => {
-  const { signIn, signInWithOtp, loading } = useAuth();
+  const { signIn, completeSignUpWithOtp, signInWithVerifiedOtp, loading } = useAuth();
 
   const [activeTab, setActiveTab] = useState<AuthTab>('signup');
   const [signInMethod, setSignInMethod] = useState<SignInMethod>('password');
@@ -41,7 +40,6 @@ export const AuthScreen: React.FC = () => {
   const [otpCode, setOtpCode] = useState(['', '', '', '', '', '']);
   const [otpTimer, setOtpTimer] = useState(0);
   const [otpLoading, setOtpLoading] = useState(false);
-  const [previewOtp, setPreviewOtp] = useState<string | null>(null);
 
   // Feedback
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -67,21 +65,24 @@ export const AuthScreen: React.FC = () => {
     setSuccessMessage(null);
     setOtpSent(false);
     setOtpCode(['', '', '', '', '', '']);
-    setPreviewOtp(null);
   };
 
-  // Send OTP
+  // Send OTP (Does NOT pre-create or sign in user before OTP verification!)
   const handleSendOtp = async (type: 'signin' | 'signup') => {
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    const targetEmail = email.trim();
+    const targetEmail = email.trim().toLowerCase();
     if (!targetEmail || !targetEmail.includes('@')) {
       setErrorMessage('Please enter a valid work email address.');
       return;
     }
 
     if (type === 'signup') {
+      if (targetEmail === 'apni@gmail.com') {
+        setErrorMessage('apni@gmail.com is reserved for the Demo Studio. Use Sign In -> Use Demo.');
+        return;
+      }
       if (!password) {
         setErrorMessage('Please choose a secure password (at least 6 characters).');
         return;
@@ -94,9 +95,6 @@ export const AuthScreen: React.FC = () => {
         setErrorMessage('Passwords do not match. Please re-enter.');
         return;
       }
-
-      // Pre-register user in userService
-      userService.registerUser(targetEmail, password);
     }
 
     setOtpLoading(true);
@@ -105,18 +103,16 @@ export const AuthScreen: React.FC = () => {
       if (res.success) {
         setOtpSent(true);
         setOtpTimer(60);
-        setSuccessMessage(res.message || 'Verification code sent to your email.');
-        if (res.previewCode) {
-          setPreviewOtp(res.previewCode);
-        }
+        setOtpCode(['', '', '', '', '', '']);
+        setSuccessMessage(res.message || `Verification code sent to ${targetEmail}.`);
         setTimeout(() => {
           otpInputRefs.current[0]?.focus();
         }, 100);
       } else {
-        setErrorMessage(res.error || 'Unable to send code. Please try again.');
+        setErrorMessage(res.error || 'Unable to send verification code. Please try again.');
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'Error sending code.');
+      setErrorMessage(err.message || 'Error sending verification code.');
     } finally {
       setOtpLoading(false);
     }
@@ -124,7 +120,22 @@ export const AuthScreen: React.FC = () => {
 
   // Handle OTP digit entry with auto-advance
   const handleOtpChange = (index: number, val: string) => {
-    const digit = val.slice(-1);
+    const clean = val.replace(/\D/g, '');
+    if (clean.length > 1) {
+      // Handle pasted digits in single input
+      const digits = clean.slice(0, 6).split('');
+      const next = ['', '', '', '', '', ''];
+      digits.forEach((d, idx) => { next[idx] = d; });
+      setOtpCode(next);
+      const focusIdx = Math.min(digits.length, 5);
+      otpInputRefs.current[focusIdx]?.focus();
+      if (digits.length === 6) {
+        submitOtpVerification(digits.join(''));
+      }
+      return;
+    }
+
+    const digit = clean.slice(-1);
     const newCode = [...otpCode];
     newCode[index] = digit;
     setOtpCode(newCode);
@@ -146,9 +157,9 @@ export const AuthScreen: React.FC = () => {
     }
   };
 
-  // Submit OTP Verification
+  // Submit OTP Verification (Strictly enforced before any account creation or login)
   const submitOtpVerification = async (codeToVerify?: string) => {
-    const code = codeToVerify || otpCode.join('');
+    const code = (codeToVerify || otpCode.join('')).trim();
     if (code.length < 6) {
       setErrorMessage('Please enter all 6 digits of your verification code.');
       return;
@@ -157,18 +168,17 @@ export const AuthScreen: React.FC = () => {
     setErrorMessage(null);
     setOtpLoading(true);
     try {
-      const verifyRes = await otpService.verifyOtp(email, code);
-      if (!verifyRes.success) {
-        setErrorMessage(verifyRes.error || 'Invalid verification code.');
-        setOtpLoading(false);
-        return;
+      if (activeTab === 'signup') {
+        await completeSignUpWithOtp({
+          email: email.trim().toLowerCase(),
+          password,
+          otpCode: code
+        });
+      } else {
+        await signInWithVerifiedOtp(email.trim().toLowerCase(), code);
       }
-
-      // Mark email verified in userService and establish session
-      userService.verifyEmail(email);
-      await signInWithOtp(email.trim());
     } catch (err: any) {
-      setErrorMessage(err.message || 'Verification failed. Please try again.');
+      setErrorMessage(err.message || 'Verification failed. Please check the 6-digit code and try again.');
     } finally {
       setOtpLoading(false);
     }
@@ -309,14 +319,6 @@ export const AuthScreen: React.FC = () => {
                 </div>
               )}
 
-              {/* Preview Code Alert if offline/dev */}
-              {previewOtp && (
-                <div className="mb-4 p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-[#1D4ED8] text-xs flex items-center justify-between">
-                  <span className="font-semibold">Dev Verification Code:</span>
-                  <span className="font-mono font-bold text-sm bg-white px-2 py-0.5 rounded border border-blue-200">{previewOtp}</span>
-                </div>
-              )}
-
               {/* ────────────────────────────────────────────────
                   TAB 1: SIGN UP (Email + Password -> OTP -> Profile)
                  ──────────────────────────────────────────────── */}
@@ -430,6 +432,10 @@ export const AuthScreen: React.FC = () => {
                             maxLength={1}
                             value={digit}
                             onChange={(e) => handleOtpChange(i, e.target.value)}
+                            onPaste={(e) => {
+                              e.preventDefault();
+                              handleOtpChange(i, e.clipboardData.getData('text'));
+                            }}
                             onKeyDown={(e) => handleOtpKeyDown(i, e)}
                             className="w-11 h-12 sm:w-12 sm:h-13 text-center text-lg font-bold bg-[#F9FAFB] border border-[#E5E7EB] focus:border-[#1D4ED8] focus:bg-white rounded-xl outline-none"
                           />

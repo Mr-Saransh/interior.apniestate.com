@@ -3,7 +3,8 @@ import { Modal } from '../common/Modal';
 import { useApp } from '../../context/AppContext';
 import { useAuth } from '../../context/AuthContext';
 import { ProjectType } from '../../types';
-import { Sparkles, Phone, MapPin, IndianRupee, User, FolderKanban } from 'lucide-react';
+import { Sparkles, Phone, MapPin, IndianRupee, User, FolderKanban, AlertCircle, ArrowRight } from 'lucide-react';
+import { getPlanProjectLimit, getPlanDisplayName, getNextPlanUpgrade } from '../../utils/teamLimits';
 
 const PRESET_COVERS = [
   { label: 'Luxury Living', url: 'https://images.unsplash.com/photo-1618221195710-dd6b41faaea6?auto=format&fit=crop&w=1200&q=80' },
@@ -15,8 +16,13 @@ const PRESET_COVERS = [
 ];
 
 export const NewProjectModal: React.FC = () => {
-  const { isNewProjectModalOpen, setIsNewProjectModalOpen, addProject, openProjectDetail, clients, addClient } = useApp();
-  const { organization, isDemoMode } = useAuth();
+  const { isNewProjectModalOpen, setIsNewProjectModalOpen, addProject, openProjectDetail, clients, addClient, projects, setIsPricingModalOpen } = useApp();
+  const { organization, currentUser, isDemoMode } = useAuth();
+
+  const activePlan = organization?.plan || currentUser?.plan || 'standard';
+  const projectLimit = isDemoMode ? null : getPlanProjectLimit(activePlan);
+  const isProjectLimitReached = projectLimit !== null && projects.length >= projectLimit;
+  const nextUpgrade = getNextPlanUpgrade(activePlan);
 
   const [name, setName] = useState('');
   const [selectedClientId, setSelectedClientId] = useState('');
@@ -146,6 +152,32 @@ export const NewProjectModal: React.FC = () => {
       title="Create New Project"
       maxWidth="xl"
     >
+      {isProjectLimitReached ? (
+        <div className="p-5 rounded-2xl bg-amber-50 border border-amber-200 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-700 flex items-center justify-center mx-auto">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-base font-bold text-amber-950">Project Limit Reached</h3>
+            <p className="text-xs text-amber-800 max-w-md mx-auto leading-relaxed">
+              Your current <strong>{getPlanDisplayName(activePlan)}</strong> allows managing up to <strong>{projectLimit} project{projectLimit === 1 ? '' : 's'}</strong> ({projects.length} created).
+            </p>
+          </div>
+          {nextUpgrade && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsNewProjectModalOpen(false);
+                setIsPricingModalOpen(true);
+              }}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-blue-700 text-white text-xs font-bold shadow-sm cursor-pointer"
+            >
+              <span>Upgrade to {nextUpgrade.nextPlan} ({nextUpgrade.nextProjectLimit} Projects)</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5">
         {errorMessage && (
           <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
@@ -416,6 +448,7 @@ export const NewProjectModal: React.FC = () => {
           </button>
         </div>
       </form>
+      )}
     </Modal>
   );
 };

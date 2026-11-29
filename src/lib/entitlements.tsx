@@ -9,7 +9,7 @@ import { Organization, SubscriptionStatus } from '../types';
 
 export type CommercialPlan = 'basic' | 'professional' | 'enterprise';
 
-export type LegacyPlan = 'starter' | 'studio' | 'pro';
+export type LegacyPlan = 'starter' | 'studio' | 'pro' | 'standard' | 'prime';
 
 export type AppPlan = CommercialPlan | LegacyPlan;
 
@@ -71,8 +71,8 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
       'photos',
       'company_settings'
     ],
-    projectLimit: null, // Configurable by admin / TBD
-    userLimit: null
+    projectLimit: 1,
+    userLimit: 2
   },
   professional: {
     id: 'professional',
@@ -101,12 +101,12 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
       'data_export',
       'company_settings'
     ],
-    projectLimit: null,
-    userLimit: null
+    projectLimit: 3,
+    userLimit: 3
   },
   enterprise: {
     id: 'enterprise',
-    name: 'Enterprise',
+    name: 'Prime / Enterprise',
     priceINR: 10000,
     period: '/ month',
     description: 'Multi-branch operations, approval governance, and executive analytics.',
@@ -135,19 +135,19 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
       'company_settings'
     ],
     projectLimit: null,
-    userLimit: null
+    userLimit: 5
   }
 };
 
 /**
- * Maps legacy schema plan values ('starter', 'studio', 'pro') cleanly to modern commercial tiers.
+ * Maps legacy/commercial schema plan values cleanly to capability tiers.
  */
 export function normalizePlanTier(plan?: string | null): CommercialPlan {
   if (!plan) return 'basic';
   const lower = plan.toLowerCase().trim();
-  if (lower === 'starter' || lower === 'basic') return 'basic';
+  if (lower === 'starter' || lower === 'basic' || lower === 'standard') return 'basic';
   if (lower === 'studio' || lower === 'professional' || lower === 'pro') return 'professional';
-  if (lower === 'enterprise') return 'enterprise';
+  if (lower === 'enterprise' || lower === 'prime') return 'enterprise';
   return 'basic';
 }
 

@@ -79,11 +79,37 @@ export interface Organization {
   updated_at: string;
 }
 
+export interface WorkspaceProjectSummary {
+  id: string;
+  name: string;
+  status?: string;
+  location?: string;
+  progress?: number;
+}
+
+export interface AccessibleWorkspace {
+  organization_id: string;
+  organization_name: string;
+  role: UserRole;
+  plan?: PlanTier;
+  subscription_status?: SubscriptionStatus;
+  trial_ends_at?: string;
+  is_personal: boolean;
+  is_active: boolean;
+  projects: WorkspaceProjectSummary[];
+}
+
 export interface Profile {
   id: string; // references auth.users(id)
   organization_id: string;
+  personal_organization_id?: string | null;
+  email?: string;
   full_name: string;
+  studio_name?: string;
+  city?: string;
+  business_type?: string;
   role: UserRole;
+  account_status?: string;
   phone?: string;
   avatar_url?: string;
   branch_id?: string;
@@ -607,6 +633,9 @@ export interface StaffMember {
   custom_role_id?: string;
   customRoleName?: string;
   status: 'Active' | 'Invited' | 'Inactive';
+  is_invite?: boolean;
+  project_id?: string;
+  project_name?: string;
   created_at?: string;
   updated_at?: string;
 }

@@ -25,8 +25,9 @@ import {
   HelpCircle,
   Laptop
 } from 'lucide-react';
-import { RegisteredUser, userService } from '../../services/userService';
+import { RegisteredUser } from '../../services/userService';
 import { razorpayService, SUBSCRIPTION_PLANS, SETUP_COST_INR, PlanDetails } from '../../services/razorpayService';
+import { useAuth } from '../../context/AuthContext';
 
 interface SubscriptionScreenProps {
   currentUser: RegisteredUser;
@@ -41,6 +42,7 @@ export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
   onPaymentSuccess,
   onSignOut
 }) => {
+  const { activateSubscription, requestTrial } = useAuth();
   const [processingPlanId, setProcessingPlanId] = useState<string | null>(null);
   const [trialLoading, setTrialLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -54,22 +56,28 @@ export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
       customerName: currentUser.fullName || 'Studio Owner',
       customerEmail: currentUser.email,
       customerPhone: currentUser.phone || '',
-      onSuccess: (paymentId) => {
-        setProcessingPlanId(null);
-        userService.activateSubscription(currentUser.email, plan.id, paymentId);
-        onPaymentSuccess(plan.name, paymentId);
+      onSuccess: async (paymentId) => {
+        try {
+          await activateSubscription(plan.id, paymentId);
+          setProcessingPlanId(null);
+          onPaymentSuccess(plan.name, paymentId);
+        } catch (err: any) {
+          setProcessingPlanId(null);
+          setNotice(err?.message || 'Subscription activation failed after payment.');
+        }
       },
-      onFailure: (err) => {
+      onFailure: () => {
         setProcessingPlanId(null);
         setNotice('Payment could not be completed. You can also request a 7-day free trial below.');
       }
     });
   };
 
-  const handleRequestTrialClick = () => {
+  const handleRequestTrialClick = async () => {
     setTrialLoading(true);
+    setNotice(null);
     try {
-      userService.requestFreeTrial(currentUser.email);
+      await requestTrial();
       onRequestTrial();
     } catch (err: any) {
       setNotice(err?.message || 'Failed to request trial.');
@@ -189,6 +197,10 @@ export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
               </div>
 
               <div className="py-5 space-y-3 text-xs font-medium text-slate-700">
+                <div className="flex items-center gap-2.5 font-bold text-[#1D4ED8]">
+                  <span className="w-4 h-4 rounded-full bg-blue-100 text-[#1D4ED8] flex items-center justify-center shrink-0 font-bold text-[10px]">✓</span>
+                  <span>Up to 2 Team Member Accounts</span>
+                </div>
                 <div className="flex items-center gap-2.5">
                   <span className="w-4 h-4 rounded-full bg-blue-100 text-[#1D4ED8] flex items-center justify-center shrink-0 font-bold text-[10px]">✓</span>
                   <span>Project &amp; Task Management</span>
@@ -253,7 +265,7 @@ export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
               <div className="py-5 space-y-3 text-xs font-medium text-slate-700">
                 <div className="flex items-center gap-2.5 font-bold text-[#1D4ED8]">
                   <span className="w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 font-bold text-[10px]">✓</span>
-                  <span>Everything in Standard, plus:</span>
+                  <span>Up to 3 Team Accounts + Everything in Standard</span>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <span className="w-4 h-4 rounded-full bg-blue-100 text-[#1D4ED8] flex items-center justify-center shrink-0 font-bold text-[10px]">✓</span>
@@ -315,7 +327,7 @@ export const SubscriptionScreen: React.FC<SubscriptionScreenProps> = ({
               <div className="py-5 space-y-3 text-xs font-medium text-slate-700">
                 <div className="flex items-center gap-2.5 font-bold text-slate-900">
                   <span className="w-4 h-4 rounded-full bg-slate-900 text-white flex items-center justify-center shrink-0 font-bold text-[10px]">✓</span>
-                  <span>Everything in Professional, plus:</span>
+                  <span>Up to 5 Team Accounts + Everything in Professional</span>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <span className="w-4 h-4 rounded-full bg-blue-100 text-[#1D4ED8] flex items-center justify-center shrink-0 font-bold text-[10px]">✓</span>

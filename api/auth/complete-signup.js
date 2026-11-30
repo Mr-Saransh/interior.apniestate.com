@@ -34,9 +34,9 @@ export default async function handler(req, res) {
     });
 
     if (!rpcRes.ok || !rpcRes.data?.session_token) {
-      if (rpcRes.code === 'PGRST205' || /PGRST205|schema cache/i.test(rpcRes.error || '')) {
+      if (rpcRes.code === 'PGRST205' || rpcRes.code === 'PGRST202' || /PGRST205|PGRST202|schema cache/i.test(rpcRes.error || '')) {
         return res.status(503).json({
-          code: 'PGRST205',
+          code: rpcRes.code || 'PGRST205',
           error: 'Database schema is not installed on Supabase yet. Please paste & run supabase/COMPLETE_SETUP.sql in your Supabase SQL Editor first.'
         });
       }

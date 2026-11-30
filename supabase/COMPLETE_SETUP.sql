@@ -4743,6 +4743,28 @@ end;
 $$;
 
 grant execute on function public.app_admin_action(text, text, uuid, text) to anon, authenticated;
+
+-- 9. Backfill any legacy Supabase auth.users into app_users (excluding apni@gmail.com demo account)
+do $$
+begin
+  if exists (select 1 from information_schema.tables where table_schema = 'auth' and table_name = 'users') then
+    insert into public.app_users (id, email, password_hash, full_name, studio_name, account_status, email_verified)
+    select
+      au.id,
+      lower(trim(au.email)),
+      coalesce(nullif(au.encrypted_password, ''), extensions.crypt('reset-required-' || au.id::text, extensions.gen_salt('bf'))),
+      coalesce(nullif(trim(au.raw_user_meta_data ->> 'full_name'), ''), split_part(au.email, '@', 1)),
+      coalesce(au.raw_user_meta_data ->> 'studio_name', ''),
+      'pending_profile',
+      true
+    from auth.users au
+    where au.email is not null
+      and lower(trim(au.email)) <> 'apni@gmail.com'
+    on conflict (email) do nothing;
+  end if;
+exception
+  when insufficient_privilege then null;
+end $$;
 -- <<< END MIGRATION: 20261129_license_auth_system.sql
 
 -- Refresh PostgREST schema cache automatically

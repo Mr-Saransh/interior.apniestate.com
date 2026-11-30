@@ -152,11 +152,10 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
             <button
               type="button"
               onClick={() => onSubTabChange('calendar')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === 'calendar'
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeSubTab === 'calendar'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
-              }`}
+                }`}
             >
               <CalendarIcon className="w-3.5 h-3.5 text-brand-600" />
               <span>Calendar</span>
@@ -165,11 +164,10 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
             <button
               type="button"
               onClick={() => onSubTabChange('timeline')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === 'timeline'
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeSubTab === 'timeline'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
-              }`}
+                }`}
             >
               <Layers className="w-3.5 h-3.5 text-indigo-600" />
               <span>Stage List</span>
@@ -178,11 +176,10 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
             <button
               type="button"
               onClick={() => onSubTabChange('tasks')}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                activeSubTab === 'tasks'
+              className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${activeSubTab === 'tasks'
                   ? 'bg-white text-slate-900 shadow-xs'
                   : 'text-slate-600 hover:text-slate-900'
-              }`}
+                }`}
             >
               <CheckSquare className="w-3.5 h-3.5 text-emerald-600" />
               <span>Tasks ({tasks.length})</span>
@@ -248,13 +245,12 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
                 return (
                   <div
                     key={ms.id}
-                    className={`p-3.5 sm:p-4 rounded-2xl border transition-all ${
-                      isComplete
+                    className={`p-3.5 sm:p-4 rounded-2xl border transition-all ${isComplete
                         ? 'bg-emerald-50/20 border-emerald-200/60'
                         : isDelayed
-                        ? 'bg-rose-50/20 border-rose-200/60'
-                        : 'bg-white border-slate-200 hover:shadow-xs'
-                    }`}
+                          ? 'bg-rose-50/20 border-rose-200/60'
+                          : 'bg-white border-slate-200 hover:shadow-xs'
+                      }`}
                   >
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-2.5">
                       <div className="flex items-center gap-2.5">
@@ -265,15 +261,14 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
                           <div className="flex items-center gap-2">
                             <h4 className="font-bold text-sm text-slate-900">{ms.title}</h4>
                             <span
-                              className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
-                                isComplete
+                              className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${isComplete
                                   ? 'bg-emerald-100 text-emerald-800'
                                   : isDelayed
-                                  ? 'bg-rose-100 text-rose-800'
-                                  : isInProgress
-                                  ? 'bg-blue-100 text-blue-800'
-                                  : 'bg-slate-100 text-slate-700'
-                              }`}
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : isInProgress
+                                      ? 'bg-blue-100 text-blue-800'
+                                      : 'bg-slate-100 text-slate-700'
+                                }`}
                             >
                               {ms.status.replace('_', ' ')}
                             </span>
@@ -327,11 +322,10 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
                               key={pct}
                               type="button"
                               onClick={() => handleQuickProgressAdjust(ms, pct)}
-                              className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer ${
-                                ms.progress === pct
+                              className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors cursor-pointer ${ms.progress === pct
                                   ? 'bg-brand-600 text-white border-brand-600'
                                   : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
-                              }`}
+                                }`}
                             >
                               {pct}%
                             </button>
@@ -381,9 +375,8 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
                 return (
                   <div
                     key={task.id}
-                    className={`p-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors ${
-                      isCompleted ? 'bg-slate-50/40' : ''
-                    }`}
+                    className={`p-3.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors ${isCompleted ? 'bg-slate-50/40' : ''
+                      }`}
                   >
                     <div className="flex items-center gap-3 flex-1 min-w-0">
                       <button
@@ -400,9 +393,8 @@ export const ProjectMilestonesSection: React.FC<ProjectMilestonesSectionProps> =
 
                       <div className="min-w-0">
                         <span
-                          className={`text-xs sm:text-sm font-semibold block truncate ${
-                            isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
-                          }`}
+                          className={`text-xs sm:text-sm font-semibold block truncate ${isCompleted ? 'line-through text-slate-400' : 'text-slate-900'
+                            }`}
                         >
                           {task.title}
                         </span>

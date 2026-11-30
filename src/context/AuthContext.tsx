@@ -93,6 +93,8 @@ interface AuthContextType {
   ) => Promise<void>;
   switchWorkspace: (organizationId: string) => Promise<void>;
   refreshWorkspaces: () => Promise<void>;
+  retryDatabaseSetup: () => Promise<boolean>;
+  dismissSchemaNotice: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -531,7 +533,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       if (!otpRes.success || !otpRes.sessionToken) {
-        if (otpRes.code === 'PGRST205') {
+        if (
+          otpRes.code === 'PGRST205' ||
+          otpRes.code === 'PGRST202' ||
+          /PGRST202|PGRST205|schema cache/i.test(otpRes.error || '')
+        ) {
           setSupabaseSchemaMissing(true);
         }
         throw new Error(otpRes.error || 'Email verification failed.');
@@ -657,10 +663,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         } catch {}
       }
       setAppSessionToken(null);
+      setSupabaseSchemaMissing(false);
       clearAuthState();
     } finally {
       setLoading(false);
     }
+  };
+
+  const retryDatabaseSetup = async (): Promise<boolean> => {
+    if (!isSupabaseConfigured) return false;
+    const { error } = await supabase.rpc('app_check_email_available', {
+      p_email: 'schema-healthcheck@apniestate.com'
+    });
+    if (error && isMissingSchemaError(error)) {
+      setSupabaseSchemaMissing(true);
+      return false;
+    }
+    setSupabaseSchemaMissing(false);
+    if (getAppSessionToken()) {
+      await loadAppSession();
+    }
+    return true;
+  };
+
+  const dismissSchemaNotice = () => {
+    setSupabaseSchemaMissing(false);
   };
 
   const hasPersonalOrganization = Boolean(
@@ -697,7 +724,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         requestTrial,
         activateSubscription,
         switchWorkspace,
-        refreshWorkspaces
+        refreshWorkspaces,
+        retryDatabaseSetup,
+        dismissSchemaNotice
       }}
     >
       {children}

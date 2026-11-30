@@ -63,6 +63,7 @@ import { leadService } from '../services/leadService';
 import { taskService } from '../services/taskService';
 import { documentService } from '../services/documentService';
 import { teamService, CreateTeamLicenseResult } from '../services/teamService';
+import { userService } from '../services/userService';
 import { getPlanProjectLimit, getPlanDisplayName } from '../utils/teamLimits';
 import { supabase } from '../lib/supabase';
 import { vendorService } from '../services/vendorService';
@@ -931,7 +932,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const rawTasks = localStorage.getItem('apni_estate_demo_tasks');
       setTasks(rawTasks ? JSON.parse(rawTasks) : INITIAL_TASKS);
       const rawTeam = localStorage.getItem('apni_estate_demo_team');
-      setTeamMembers(rawTeam ? JSON.parse(rawTeam) : INITIAL_STAFF_MEMBERS);
+      const baseDemoTeam: StaffMember[] = rawTeam ? JSON.parse(rawTeam) : INITIAL_STAFF_MEMBERS;
+      const demoLicenses = userService
+        .getDemoLicenses()
+        .filter((l) => l.status === 'active')
+        .map<StaffMember>((l) => ({
+          id: l.id,
+          organization_id: 'org-demo-1',
+          full_name: l.full_name,
+          email: l.email,
+          role: l.role,
+          phone: l.phone || '',
+          status: 'Active',
+          created_at: l.created_at
+        }));
+      const mergedTeamMap = new Map<string, StaffMember>();
+      baseDemoTeam.forEach((m) => mergedTeamMap.set(m.id, m));
+      demoLicenses.forEach((m) => mergedTeamMap.set(m.id, m));
+      setTeamMembers(Array.from(mergedTeamMap.values()));
       const rawVendors = localStorage.getItem('apni_estate_demo_vendors');
       setVendors(rawVendors ? JSON.parse(rawVendors) : INITIAL_VENDORS);
       const rawPayments = localStorage.getItem('apni_estate_demo_client_payments');
@@ -1717,26 +1735,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const creatorName = profile?.full_name || currentUser?.fullName || 'Studio Owner';
 
     if (isDemoAccount) {
-      const demoNewMember: StaffMember = {
-        id: `demo-lic-${Date.now()}`,
-        organization_id: orgId,
-        full_name: memberData.fullName.trim(),
-        email: memberData.email.trim().toLowerCase(),
+      const savedDemo = userService.addDemoLicense({
+        email: memberData.email,
+        fullName: memberData.fullName,
         role: memberData.role,
-        phone: memberData.phone?.trim() || '',
+        password: memberData.password,
+        phone: memberData.phone
+      });
+      const demoNewMember: StaffMember = {
+        id: savedDemo.id,
+        organization_id: orgId || 'org-demo-1',
+        full_name: savedDemo.full_name,
+        email: savedDemo.email,
+        role: savedDemo.role,
+        phone: savedDemo.phone || '',
         status: 'Active',
-        created_at: new Date().toISOString()
+        created_at: savedDemo.created_at
       };
-      setTeamMembers((prev) => [...prev, demoNewMember]);
+      setTeamMembers((prev) => {
+        const next = [...prev.filter((m) => m.id !== demoNewMember.id && (m.email || '').toLowerCase() !== savedDemo.email), demoNewMember];
+        try {
+          localStorage.setItem('apni_estate_demo_team', JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+
+      let emailSent = false;
+      try {
+        const emailRes = await fetch('/api/team/send-license-email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: savedDemo.email,
+            fullName: savedDemo.full_name,
+            password: savedDemo.password,
+            role: savedDemo.role,
+            studioName,
+            creatorName
+          })
+        });
+        const emailJson = await emailRes.json().catch(() => ({}));
+        if (emailRes.ok && emailJson.success && emailJson.emailSent !== false) {
+          emailSent = true;
+        }
+      } catch {}
+
       return {
         id: demoNewMember.id,
-        email: demoNewMember.email || '',
-        fullName: demoNewMember.full_name,
-        password: memberData.password,
-        role: memberData.role,
+        email: savedDemo.email,
+        fullName: savedDemo.full_name,
+        password: savedDemo.password,
+        role: savedDemo.role,
         studioName,
-        emailSent: false,
-        message: 'Demo license added locally (Demo Mode only).'
+        emailSent,
+        message: emailSent
+          ? `Demo license created & credentials emailed to ${savedDemo.email}! Sign out and sign in with these credentials on this browser.`
+          : `Demo license ready! Sign out and sign in with ${savedDemo.email} / ${savedDemo.password} on this browser.`
       };
     }
 
@@ -1761,10 +1815,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateMemberRole = async (licenseId: string, newRole: UserRole): Promise<void> => {
-    if (!isDemoAccount && isSupabaseConfigured && organization?.id) {
+    if (isDemoAccount) {
+      userService.updateDemoLicenseRole(licenseId, newRole);
+    } else if (isSupabaseConfigured && organization?.id) {
       await teamService.updateMemberRole(licenseId, newRole);
     }
-    setTeamMembers((prev) => prev.map((m) => (m.id === licenseId ? { ...m, role: newRole } : m)));
+    setTeamMembers((prev) => {
+      const next = prev.map((m) => (m.id === licenseId ? { ...m, role: newRole } : m));
+      if (isDemoAccount) {
+        try {
+          localStorage.setItem('apni_estate_demo_team', JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
   };
 
   const deleteTeamMember = async (licenseId: string): Promise<void> => {
@@ -1772,10 +1836,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (target?.role === 'owner') {
       throw new Error('Primary Owner account cannot be revoked.');
     }
-    if (!isDemoAccount && isSupabaseConfigured && organization?.id) {
+    if (isDemoAccount) {
+      userService.revokeDemoLicense(licenseId);
+    } else if (isSupabaseConfigured && organization?.id) {
       await teamService.revokeTeamLicense(licenseId);
     }
-    setTeamMembers((prev) => prev.filter((m) => m.id !== licenseId));
+    setTeamMembers((prev) => {
+      const next = prev.filter((m) => m.id !== licenseId);
+      if (isDemoAccount) {
+        try {
+          localStorage.setItem('apni_estate_demo_team', JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
   };
 
   const switchWorkspaceAndOpenProject = async (organizationId: string, projectId?: string): Promise<void> => {

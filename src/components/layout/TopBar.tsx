@@ -152,8 +152,8 @@ export const TopBar: React.FC = () => {
         {
           organization_id: 'org-demo-1',
           organization_name: 'Apni Estate Studio (Demo)',
-          role: 'owner' as const,
-          is_personal: true,
+          role: activeRole,
+          is_personal: activeRole === 'owner',
           is_active: true,
           projects: projects.map((p) => ({
             id: p.id,

@@ -23,7 +23,7 @@ import {
   UserRole,
   PlanTier
 } from '../types';
-import { userService, RegisteredUser, DEMO_USER_RECORD } from '../services/userService';
+import { userService, RegisteredUser, DemoLicenseRecord, DEMO_USER_RECORD } from '../services/userService';
 import { otpService } from '../services/otpService';
 
 export interface MatchedCompanyOption {
@@ -152,30 +152,56 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAccountType('owner');
   }, []);
 
-  const applyDemoSession = useCallback(() => {
+  const applyDemoSession = useCallback((demoMember?: DemoLicenseRecord | null) => {
     setAppSessionToken(null);
     setIsDemoMode(true);
     setSessionTokenState(null);
-    setAccountType('owner');
-    setUser({
-      id: DEMO_USER_RECORD.id,
-      email: DEMO_USER_RECORD.email,
-      account_type: 'owner',
-      created_at: DEMO_USER_RECORD.registeredAt
-    });
-    setProfile({
-      id: DEMO_USER_RECORD.id,
-      organization_id: 'org-demo-1',
-      personal_organization_id: 'org-demo-1',
-      email: DEMO_USER_RECORD.email,
-      full_name: DEMO_USER_RECORD.fullName,
-      studio_name: DEMO_USER_RECORD.studioName,
-      role: 'owner',
-      account_status: 'active',
-      phone: DEMO_USER_RECORD.phone,
-      created_at: DEMO_USER_RECORD.registeredAt,
-      updated_at: DEMO_USER_RECORD.registeredAt
-    });
+    userService.setActiveDemoMember(demoMember || null);
+
+    if (demoMember) {
+      setAccountType('license');
+      setUser({
+        id: demoMember.id,
+        email: demoMember.email,
+        account_type: 'license',
+        created_at: demoMember.created_at
+      });
+      setProfile({
+        id: demoMember.id,
+        organization_id: 'org-demo-1',
+        personal_organization_id: null,
+        email: demoMember.email,
+        full_name: demoMember.full_name,
+        studio_name: DEMO_USER_RECORD.studioName,
+        role: demoMember.role,
+        account_status: 'active',
+        phone: demoMember.phone || '',
+        created_at: demoMember.created_at,
+        updated_at: demoMember.created_at
+      });
+    } else {
+      setAccountType('owner');
+      setUser({
+        id: DEMO_USER_RECORD.id,
+        email: DEMO_USER_RECORD.email,
+        account_type: 'owner',
+        created_at: DEMO_USER_RECORD.registeredAt
+      });
+      setProfile({
+        id: DEMO_USER_RECORD.id,
+        organization_id: 'org-demo-1',
+        personal_organization_id: 'org-demo-1',
+        email: DEMO_USER_RECORD.email,
+        full_name: DEMO_USER_RECORD.fullName,
+        studio_name: DEMO_USER_RECORD.studioName,
+        role: 'owner',
+        account_status: 'active',
+        phone: DEMO_USER_RECORD.phone,
+        created_at: DEMO_USER_RECORD.registeredAt,
+        updated_at: DEMO_USER_RECORD.registeredAt
+      });
+    }
+
     setOrganization({
       id: 'org-demo-1',
       name: 'Apni Estate Studio',
@@ -190,10 +216,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       {
         organization_id: 'org-demo-1',
         organization_name: 'Apni Estate Studio (Demo)',
-        role: 'owner',
+        role: demoMember ? demoMember.role : 'owner',
         plan: 'prime',
         subscription_status: 'active',
-        is_personal: true,
+        is_personal: !demoMember,
         is_active: true,
         projects: []
       }
@@ -305,7 +331,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     async function initAuth() {
       try {
         if (userService.isDemoSessionActive()) {
-          if (mounted) applyDemoSession();
+          let hasMemberSession = false;
+          try {
+            hasMemberSession = Boolean(localStorage.getItem('apni_estate_demo_active_member'));
+          } catch {}
+          const activeDemoMember = userService.getActiveDemoMember();
+          if (hasMemberSession && !activeDemoMember) {
+            userService.setDemoSessionActive(false);
+            userService.setActiveDemoMember(null);
+            if (mounted) clearAuthState();
+            return;
+          }
+          if (mounted) applyDemoSession(activeDemoMember);
           return;
         }
         if (mounted && getAppSessionToken()) {
@@ -346,7 +383,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Compute RegisteredUser status safely for UI gating
   const currentUser: RegisteredUser | null = useMemo(() => {
-    if (isDemoMode) return DEMO_USER_RECORD;
+    if (isDemoMode && accountType === 'owner') return DEMO_USER_RECORD;
     if (!user || !profile) return null;
 
     let derivedStatus: SubscriptionStatus = 'pending_profile';
@@ -461,11 +498,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (password !== 'admin123') {
           throw new Error('Invalid demo password. Use admin123 for the dedicated demo studio.');
         }
-        applyDemoSession();
+        applyDemoSession(null);
         return { requiresCompanySelection: false, companies: [] };
       }
 
+      const demoLicenseMatch = userService.findDemoLicenseByCredentials(cleanEmail, password);
+
       if (!isSupabaseConfigured) {
+        if (demoLicenseMatch) {
+          applyDemoSession(demoLicenseMatch);
+          return { requiresCompanySelection: false, companies: [] };
+        }
         throw new Error('Supabase configuration is missing. Check environment variables.');
       }
 
@@ -476,6 +519,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       if (error) {
+        if (demoLicenseMatch) {
+          applyDemoSession(demoLicenseMatch);
+          return { requiresCompanySelection: false, companies: [] };
+        }
         if (isMissingSchemaError(error)) {
           console.error('[AuthContext] Supabase tables/RPCs missing. Run supabase/COMPLETE_SETUP.sql in Supabase SQL Editor.');
           setSupabaseSchemaMissing(true);
@@ -498,6 +545,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       userService.setDemoSessionActive(false);
+      userService.setActiveDemoMember(null);
       setIsDemoModeState(false);
       setAppSessionToken(data.session_token);
       setSessionTokenState(data.session_token);
@@ -543,6 +591,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       userService.setDemoSessionActive(false);
+      userService.setActiveDemoMember(null);
       setIsDemoModeState(false);
       setAppSessionToken(otpRes.sessionToken);
       setSessionTokenState(otpRes.sessionToken);
@@ -643,7 +692,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const changePassword = async (newPassword: string): Promise<void> => {
     if (isDemoMode) {
-      throw new Error('Password cannot be changed on the shared Demo Studio account.');
+      const activeDemoMember = userService.getActiveDemoMember();
+      if (activeDemoMember) {
+        userService.updateDemoLicensePassword(activeDemoMember.id, newPassword);
+        return;
+      }
+      throw new Error('Password cannot be changed on the shared Demo Studio owner account.');
     }
     const { error } = await supabase.rpc('app_change_password', {
       p_new_password: newPassword
@@ -655,6 +709,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLoading(true);
     try {
       userService.setDemoSessionActive(false);
+      userService.setActiveDemoMember(null);
       setIsDemoModeState(false);
       if (isSupabaseConfigured && getAppSessionToken()) {
         try {

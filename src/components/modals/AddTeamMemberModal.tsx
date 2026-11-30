@@ -250,7 +250,7 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
 
               <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100 text-[11px] text-blue-900 leading-relaxed">
                 {isDemoMode ? (
-                  <span><strong>Demo Preview Only:</strong> In Demo Mode (<code>apni@gmail.com</code>), teammates are previewed in this session only and cannot log in separately. Sign in with a real studio account to issue live credentials.</span>
+                  <span><strong>Demo Studio Ready:</strong> This creates a live Demo team login on this browser so you can sign out and demonstrate logging directly in as <strong>{successInfo.email}</strong> (no payment or approval needed).</span>
                 ) : (
                   <span><strong>{successInfo.fullName}</strong> can sign in immediately without any payment or approval gate. You can revoke this ID &amp; password anytime from Team Settings.</span>
                 )}
@@ -414,7 +414,7 @@ export const AddTeamMemberModal: React.FC<AddTeamMemberModalProps> = ({ isOpen, 
 
               <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-100 text-[11px] text-blue-900 leading-relaxed">
                 {isDemoMode ? (
-                  <span><strong>Demo Studio Preview:</strong> Creating a team entry here previews the UI inside <code>apni@gmail.com</code> Demo Mode only. Sign in with a company owner account to issue real login IDs &amp; passwords.</span>
+                  <span><strong>Demo Studio Team Login:</strong> Create an ID &amp; password to demonstrate how team members sign in directly on this device with zero payment gate (and email credentials via Zoho SMTP).</span>
                 ) : (
                   <span>This member can sign in directly at <strong>interior.apniestate.com</strong> — no subscription payment required. Even if another studio uses the same email, different passwords open each studio cleanly (or let them choose if passwords match).</span>
                 )}

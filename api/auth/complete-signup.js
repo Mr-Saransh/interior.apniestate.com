@@ -35,9 +35,10 @@ export default async function handler(req, res) {
 
     if (!rpcRes.ok || !rpcRes.data?.session_token) {
       if (rpcRes.code === 'PGRST205' || rpcRes.code === 'PGRST202' || /PGRST205|PGRST202|schema cache/i.test(rpcRes.error || '')) {
+        console.error('[CompleteSignup] Supabase schema not applied yet — run supabase/COMPLETE_SETUP.sql in Supabase SQL Editor.');
         return res.status(503).json({
           code: rpcRes.code || 'PGRST205',
-          error: 'Database schema is not installed on Supabase yet. Please paste & run supabase/COMPLETE_SETUP.sql in your Supabase SQL Editor first.'
+          error: 'Workspace backend initialization is pending on Supabase. Please contact the studio administrator.'
         });
       }
       const status = /already exists/i.test(rpcRes.error || '') ? 409 : (rpcRes.status || 400);

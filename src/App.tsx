@@ -46,7 +46,7 @@ import { NotificationsDrawer } from './components/modals/NotificationsDrawer';
 import { BOQModal } from './components/modals/BOQModal';
 import { GenericQuotationModal } from './components/quotations/GenericQuotationModal';
 import { SpecificQuotationModal } from './components/quotations/SpecificQuotationModal';
-import { Building2, Database, RefreshCw, Copy, Check, ExternalLink, Download } from 'lucide-react';
+import { Building2 } from 'lucide-react';
 
 const MainContent: React.FC = () => {
   const { 
@@ -69,54 +69,12 @@ const MainContent: React.FC = () => {
     isAuthenticated, 
     currentUser, 
     isTrialExpired, 
-    supabaseSchemaMissing,
     signOut, 
-    refreshProfile,
-    retryDatabaseSetup,
-    dismissSchemaNotice
+    refreshProfile 
   } = useAuth();
 
   const [unauthView, setUnauthView] = useState<'landing' | 'auth'>('landing');
   const [activeScreenOverride, setActiveScreenOverride] = useState<'subscription' | null>(null);
-  const [sqlCopied, setSqlCopied] = useState(false);
-  const [checkingSql, setCheckingSql] = useState(false);
-  const [sqlCheckError, setSqlCheckError] = useState<string | null>(null);
-
-  const supabaseProjectRef = (() => {
-    try {
-      const url = (import.meta as any).env?.VITE_SUPABASE_URL || '';
-      const host = new URL(url).hostname;
-      return host.split('.')[0] || 'kdnqfbysjqxdpuxdikbo';
-    } catch {
-      return 'kdnqfbysjqxdpuxdikbo';
-    }
-  })();
-
-  const handleCopySqlScript = async () => {
-    try {
-      const res = await fetch('/COMPLETE_SETUP.sql');
-      if (!res.ok) throw new Error('Could not load COMPLETE_SETUP.sql');
-      const sqlText = await res.text();
-      await navigator.clipboard.writeText(sqlText);
-      setSqlCopied(true);
-      setTimeout(() => setSqlCopied(false), 3000);
-    } catch (e: any) {
-      setSqlCheckError(e?.message || 'Could not copy automatically. Click Download SQL File instead.');
-    }
-  };
-
-  const handleVerifySqlSetup = async () => {
-    setCheckingSql(true);
-    setSqlCheckError(null);
-    try {
-      const ready = await retryDatabaseSetup();
-      if (!ready) {
-        setSqlCheckError('Database tables are still not detected on Supabase. Paste & click Run in Supabase SQL Editor first.');
-      }
-    } finally {
-      setCheckingSql(false);
-    }
-  };
 
   // Check URL routes & tokens
   const urlPath = window.location.pathname;
@@ -158,100 +116,6 @@ const MainContent: React.FC = () => {
           APNI ESTATE INTERIORS
         </h2>
         <p className="text-xs text-slate-500">Loading your studio workspace...</p>
-      </div>
-    );
-  }
-
-  // 3.5. Backend Schema Initialization Guard (renders BEFORE auth/workspace when Supabase SQL setup has not been run)
-  if (supabaseSchemaMissing) {
-    return (
-      <div className="min-h-screen bg-[#F4F6FA] flex items-center justify-center p-4">
-        <div className="max-w-lg w-full bg-white border border-slate-200 rounded-3xl shadow-xl p-6 sm:p-8 space-y-5">
-          <div className="w-12 h-12 rounded-2xl bg-amber-50 border border-amber-200 text-amber-700 flex items-center justify-center">
-            <Database className="w-6 h-6" />
-          </div>
-          <div className="space-y-2">
-            <h2 className="text-xl font-bold text-slate-900">One-Time Supabase Database Setup Required</h2>
-            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              Your Supabase project (<code className="text-slate-800 bg-slate-100 px-1 rounded">{supabaseProjectRef}</code>) does not have the Apni Estate database tables &amp; auth functions installed yet (<code className="text-rose-600 bg-rose-50 px-1 rounded">PGRST202 / PGRST205</code>).
-            </p>
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-2">
-              <div className="font-bold text-slate-900">Quick Setup (30 Seconds):</div>
-              <div>1. Click <strong>Copy SQL Script</strong> below.</div>
-              <div>2. Click <strong>Open Supabase SQL Editor</strong>, paste, and click <strong>Run</strong>.</div>
-              <div>3. Come back here and click <strong>I Ran the SQL — Verify &amp; Continue</strong>.</div>
-            </div>
-          </div>
-
-          {sqlCheckError && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-              {sqlCheckError}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={handleCopySqlScript}
-              className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-            >
-              {sqlCopied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-              <span>{sqlCopied ? 'Copied SQL Script!' : '1. Copy SQL Script'}</span>
-            </button>
-            <a
-              href={`https://supabase.com/dashboard/project/${supabaseProjectRef}/sql/new`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center justify-center gap-2"
-            >
-              <ExternalLink className="w-4 h-4" />
-              <span>2. Open Supabase SQL Editor</span>
-            </a>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5 pt-1">
-            <button
-              type="button"
-              disabled={checkingSql}
-              onClick={handleVerifySqlSetup}
-              className="flex-1 py-2.5 px-4 rounded-xl bg-[#1D4ED8] hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${checkingSql ? 'animate-spin' : ''}`} />
-              <span>{checkingSql ? 'Checking...' : '3. I Ran the SQL — Verify & Continue'}</span>
-            </button>
-            <a
-              href="/COMPLETE_SETUP.sql"
-              download="COMPLETE_SETUP.sql"
-              className="py-2.5 px-3 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 text-xs font-semibold flex items-center gap-1.5"
-              title="Download COMPLETE_SETUP.sql"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>.SQL</span>
-            </a>
-          </div>
-
-          <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                dismissSchemaNotice();
-                setUnauthView('auth');
-              }}
-              className="text-slate-500 hover:text-slate-800 font-semibold cursor-pointer"
-            >
-              ← Back to Sign In / Explore Demo (apni@gmail.com)
-            </button>
-            {isAuthenticated && (
-              <button
-                type="button"
-                onClick={() => signOut()}
-                className="text-rose-600 hover:text-rose-700 font-semibold cursor-pointer"
-              >
-                Sign Out
-              </button>
-            )}
-          </div>
-        </div>
       </div>
     );
   }

@@ -93,8 +93,6 @@ interface AuthContextType {
   ) => Promise<void>;
   switchWorkspace: (organizationId: string) => Promise<void>;
   refreshWorkspaces: () => Promise<void>;
-  retryDatabaseSetup: () => Promise<boolean>;
-  dismissSchemaNotice: () => void;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -479,9 +477,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (error) {
         if (isMissingSchemaError(error)) {
+          console.error('[AuthContext] Supabase tables/RPCs missing. Run supabase/COMPLETE_SETUP.sql in Supabase SQL Editor.');
           setSupabaseSchemaMissing(true);
           throw new Error(
-            'Database schema is not installed on Supabase yet. Please run supabase/COMPLETE_SETUP.sql in your Supabase SQL Editor first.'
+            'Sign-in service is temporarily unavailable because workspace initialization is pending. Please contact support or try again shortly.'
           );
         }
         throw new Error(error.message || 'Invalid email or password.');
@@ -670,26 +669,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const retryDatabaseSetup = async (): Promise<boolean> => {
-    if (!isSupabaseConfigured) return false;
-    const { error } = await supabase.rpc('app_check_email_available', {
-      p_email: 'schema-healthcheck@apniestate.com'
-    });
-    if (error && isMissingSchemaError(error)) {
-      setSupabaseSchemaMissing(true);
-      return false;
-    }
-    setSupabaseSchemaMissing(false);
-    if (getAppSessionToken()) {
-      await loadAppSession();
-    }
-    return true;
-  };
-
-  const dismissSchemaNotice = () => {
-    setSupabaseSchemaMissing(false);
-  };
-
   const hasPersonalOrganization = Boolean(
     isDemoMode || accountType === 'owner' || profile?.personal_organization_id
   );
@@ -724,9 +703,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         requestTrial,
         activateSubscription,
         switchWorkspace,
-        refreshWorkspaces,
-        retryDatabaseSetup,
-        dismissSchemaNotice
+        refreshWorkspaces
       }}
     >
       {children}

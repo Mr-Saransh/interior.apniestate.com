@@ -42,6 +42,7 @@ export const AuthScreen: React.FC = () => {
   // Feedback
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [demoLoading, setDemoLoading] = useState(false);
 
   const otpInputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
@@ -206,6 +207,21 @@ export const AuthScreen: React.FC = () => {
       await signIn(email.trim(), password, company.company_id);
     } catch (err: any) {
       setErrorMessage(err.message || 'Could not open company workspace.');
+    }
+  };
+
+  const handleUseDemo = async () => {
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    setDemoLoading(true);
+    setEmail('apni@gmail.com');
+    setPassword('admin123');
+    try {
+      await signIn('apni@gmail.com', 'admin123');
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to launch demo session. Please click Sign In.');
+    } finally {
+      setDemoLoading(false);
     }
   };
 
@@ -557,14 +573,11 @@ export const AuthScreen: React.FC = () => {
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            setEmail('apni@gmail.com');
-                            setPassword('admin123');
-                            setErrorMessage(null);
-                          }}
-                          className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-[10px] font-bold rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
+                          onClick={handleUseDemo}
+                          disabled={loading || demoLoading}
+                          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-[10px] font-bold rounded-lg transition-colors cursor-pointer shrink-0 shadow-xs"
                         >
-                          Use Demo
+                          {demoLoading ? 'Entering Demo...' : 'Use Demo'}
                         </button>
                       </div>
 

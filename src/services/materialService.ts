@@ -11,8 +11,9 @@ export interface CreateMaterialInput {
   quantity_ordered?: number;
   quantity_received?: number;
   estimated_rate?: number;
+  actual_rate?: number;
   supplier?: string;
-  delivery_status?: 'Pending' | 'Partially Received' | 'Received';
+  delivery_status?: 'Required' | 'Ordered' | 'Pending' | 'Partially Received' | 'Received';
   minimum_stock?: number;
   initial_quantity?: number;
   notes?: string;
@@ -24,6 +25,7 @@ export interface CreateMaterialTransactionInput {
   room_id?: string;
   transaction_type: 'in' | 'out';
   quantity: number;
+  unit_price?: number;
   transaction_date?: string;
   notes?: string;
 }
@@ -55,20 +57,45 @@ export const materialService = {
       return [];
     }
 
-    return (data || []).map((m: any) => ({
-      id: m.id,
-      organization_id: m.organization_id,
-      project_id: m.project_id,
-      room_id: m.room_id || undefined,
-      name: m.name,
-      category: m.category || undefined,
-      unit: m.unit || 'pcs',
-      quantity_ordered: Number(m.quantity_ordered) || 0,
-      minimum_stock: Number(m.minimum_stock) || 0,
-      notes: m.notes || undefined,
-      created_at: m.created_at,
-      updated_at: m.updated_at
-    }));
+    return (data || []).map((m: any) => {
+      const qtyReq = Number(m.quantity_required) || Number(m.quantity_ordered) || 0;
+      const qtyOrd = Number(m.quantity_ordered) || 0;
+      const qtyRec = Number(m.quantity_received) || 0;
+      const estRate = Number(m.estimated_unit_price ?? m.estimated_rate) || 0;
+      const actRate = m.actual_unit_price != null ? Number(m.actual_unit_price) : undefined;
+      const effectiveRate = actRate ?? estRate;
+      const effectiveQty = qtyRec > 0 ? qtyRec : (qtyOrd > 0 ? qtyOrd : qtyReq);
+      const rawStatus = String(m.delivery_status || 'pending').toLowerCase();
+      const mappedStatus: Material['delivery_status'] =
+        rawStatus === 'received' ? 'Received'
+        : rawStatus === 'partially_received' || rawStatus === 'partially received' ? 'Partially Received'
+        : rawStatus === 'ordered' ? 'Ordered'
+        : rawStatus === 'required' ? 'Required'
+        : 'Pending';
+
+      return {
+        id: m.id,
+        organization_id: m.organization_id,
+        project_id: m.project_id,
+        room_id: m.room_id || undefined,
+        name: m.name,
+        category: m.category || undefined,
+        unit: m.unit || 'pcs',
+        quantity_required: qtyReq,
+        quantity_ordered: qtyOrd,
+        quantity_received: qtyRec,
+        estimated_rate: estRate,
+        actual_rate: actRate,
+        total_cost: Number((effectiveQty * effectiveRate).toFixed(2)),
+        supplier: m.supplier || undefined,
+        delivery_status: mappedStatus,
+        approval_status: m.approval_status || undefined,
+        minimum_stock: Number(m.minimum_stock) || 0,
+        notes: m.notes || undefined,
+        created_at: m.created_at,
+        updated_at: m.updated_at
+      };
+    });
   },
 
   /**
@@ -80,6 +107,8 @@ export const materialService = {
       throw new Error('No active organization found. Please sign in again.');
     }
 
+    const dbDeliveryStatus = (input.delivery_status || 'Pending').toLowerCase().replace(/\s+/g, '_');
+
     const { data: newMat, error: matErr } = await supabase
       .from('materials')
       .insert({
@@ -89,7 +118,15 @@ export const materialService = {
         name: input.name.trim(),
         category: input.category || null,
         unit: input.unit || 'pcs',
-        quantity_ordered: input.quantity_ordered || 0,
+        quantity_required: Number(input.quantity_required ?? input.quantity_ordered ?? 0),
+        quantity_ordered: Number(input.quantity_ordered ?? 0),
+        quantity_received: Number(input.quantity_received ?? 0),
+        estimated_unit_price: Number(input.estimated_rate ?? 0),
+        actual_unit_price: input.actual_rate !== undefined ? Number(input.actual_rate) : null,
+        supplier: input.supplier?.trim() || null,
+        delivery_status: ['required', 'ordered', 'partially_received', 'received', 'pending'].includes(dbDeliveryStatus)
+          ? dbDeliveryStatus
+          : 'pending',
         minimum_stock: input.minimum_stock || 0,
         notes: input.notes || null
       })
@@ -101,6 +138,12 @@ export const materialService = {
       throw new Error(`Failed to create material: ${matErr?.message}`);
     }
 
+    const estRate = Number(newMat.estimated_unit_price ?? input.estimated_rate ?? 0);
+    const actRate = newMat.actual_unit_price != null ? Number(newMat.actual_unit_price) : input.actual_rate;
+    const qtyReq = Number(newMat.quantity_required ?? input.quantity_required ?? newMat.quantity_ordered ?? 0);
+    const qtyOrd = Number(newMat.quantity_ordered ?? input.quantity_ordered ?? 0);
+    const qtyRec = Number(newMat.quantity_received ?? input.quantity_received ?? 0);
+
     const material: Material = {
       id: newMat.id,
       organization_id: newMat.organization_id,
@@ -109,12 +152,15 @@ export const materialService = {
       name: newMat.name,
       category: newMat.category || undefined,
       unit: newMat.unit,
-      quantity_required: input.quantity_required,
-      quantity_ordered: Number(newMat.quantity_ordered) || input.quantity_ordered || 0,
-      quantity_received: input.quantity_received || 0,
-      estimated_rate: input.estimated_rate,
-      supplier: input.supplier,
+      quantity_required: qtyReq,
+      quantity_ordered: qtyOrd,
+      quantity_received: qtyRec,
+      estimated_rate: estRate,
+      actual_rate: actRate,
+      total_cost: Number(((qtyRec > 0 ? qtyRec : qtyOrd || qtyReq) * (actRate ?? estRate)).toFixed(2)),
+      supplier: newMat.supplier || input.supplier,
       delivery_status: input.delivery_status || 'Pending',
+      approval_status: newMat.approval_status || undefined,
       minimum_stock: Number(newMat.minimum_stock) || 0,
       notes: newMat.notes || undefined,
       created_at: newMat.created_at,
@@ -132,6 +178,7 @@ export const materialService = {
           room_id: material.room_id,
           transaction_type: 'in',
           quantity: input.initial_quantity,
+          unit_price: actRate ?? estRate,
           transaction_date: new Date().toISOString().split('T')[0],
           notes: 'Initial / Opening Stock'
         });
@@ -151,7 +198,18 @@ export const materialService = {
     if (updates.name !== undefined) payload.name = updates.name.trim();
     if (updates.category !== undefined) payload.category = updates.category || null;
     if (updates.unit !== undefined) payload.unit = updates.unit;
+    if (updates.quantity_required !== undefined) payload.quantity_required = updates.quantity_required;
     if (updates.quantity_ordered !== undefined) payload.quantity_ordered = updates.quantity_ordered;
+    if (updates.quantity_received !== undefined) payload.quantity_received = updates.quantity_received;
+    if (updates.estimated_rate !== undefined) payload.estimated_unit_price = updates.estimated_rate;
+    if (updates.actual_rate !== undefined) payload.actual_unit_price = updates.actual_rate;
+    if (updates.supplier !== undefined) payload.supplier = updates.supplier?.trim() || null;
+    if (updates.delivery_status !== undefined) {
+      const dbStatus = updates.delivery_status.toLowerCase().replace(/\s+/g, '_');
+      payload.delivery_status = ['required', 'ordered', 'partially_received', 'received', 'pending'].includes(dbStatus)
+        ? dbStatus
+        : 'pending';
+    }
     if (updates.minimum_stock !== undefined) payload.minimum_stock = updates.minimum_stock;
     if (updates.notes !== undefined) payload.notes = updates.notes || null;
     if (updates.room_id !== undefined) payload.room_id = updates.room_id || null;
@@ -168,6 +226,12 @@ export const materialService = {
       throw new Error(`Failed to update material: ${error?.message}`);
     }
 
+    const estRate = Number(data.estimated_unit_price ?? 0);
+    const actRate = data.actual_unit_price != null ? Number(data.actual_unit_price) : undefined;
+    const qtyReq = Number(data.quantity_required ?? data.quantity_ordered ?? 0);
+    const qtyOrd = Number(data.quantity_ordered ?? 0);
+    const qtyRec = Number(data.quantity_received ?? 0);
+
     return {
       id: data.id,
       organization_id: data.organization_id,
@@ -176,7 +240,15 @@ export const materialService = {
       name: data.name,
       category: data.category || undefined,
       unit: data.unit,
-      quantity_ordered: Number(data.quantity_ordered) || 0,
+      quantity_required: qtyReq,
+      quantity_ordered: qtyOrd,
+      quantity_received: qtyRec,
+      estimated_rate: estRate,
+      actual_rate: actRate,
+      total_cost: Number(((qtyRec > 0 ? qtyRec : qtyOrd || qtyReq) * (actRate ?? estRate)).toFixed(2)),
+      supplier: data.supplier || undefined,
+      delivery_status: updates.delivery_status || 'Pending',
+      approval_status: data.approval_status || undefined,
       minimum_stock: Number(data.minimum_stock) || 0,
       notes: data.notes || undefined,
       created_at: data.created_at,
@@ -240,6 +312,8 @@ export const materialService = {
       room_id: t.room_id || undefined,
       transaction_type: t.transaction_type as 'in' | 'out',
       quantity: Number(t.quantity),
+      unit_price: t.unit_price != null ? Number(t.unit_price) : undefined,
+      total_cost: t.total_cost != null ? Number(t.total_cost) : undefined,
       transaction_date: t.transaction_date,
       notes: t.notes || undefined,
       created_at: t.created_at
@@ -267,7 +341,8 @@ export const materialService = {
       p_transaction_type: input.transaction_type,
       p_quantity: input.quantity,
       p_transaction_date: input.transaction_date || new Date().toISOString().split('T')[0],
-      p_notes: input.notes || null
+      p_notes: input.notes || null,
+      p_unit_price: input.unit_price !== undefined ? input.unit_price : null
     });
 
     if (!rpcError && rpcResult?.transaction_id) {
@@ -279,6 +354,10 @@ export const materialService = {
         room_id: input.room_id || undefined,
         transaction_type: input.transaction_type,
         quantity: input.quantity,
+        unit_price: rpcResult.unit_price != null ? Number(rpcResult.unit_price) : input.unit_price,
+        total_cost: rpcResult.total_cost != null
+          ? Number(rpcResult.total_cost)
+          : (input.unit_price !== undefined ? Number((input.unit_price * input.quantity).toFixed(2)) : undefined),
         transaction_date: input.transaction_date || new Date().toISOString().split('T')[0],
         notes: input.notes || undefined,
         created_at: new Date().toISOString()
@@ -312,6 +391,11 @@ export const materialService = {
       throw new Error(`Only ${currentAvailable} available. Cannot stock out ${input.quantity}.`);
     }
 
+    const effectiveUnitPrice = input.unit_price !== undefined ? Number(input.unit_price) : undefined;
+    const computedTotalCost = effectiveUnitPrice !== undefined
+      ? Number((effectiveUnitPrice * input.quantity).toFixed(2))
+      : undefined;
+
     const { data: inserted, error: insertErr } = await supabase
       .from('material_transactions')
       .insert({
@@ -321,6 +405,8 @@ export const materialService = {
         room_id: input.room_id || null,
         transaction_type: input.transaction_type,
         quantity: input.quantity,
+        unit_price: effectiveUnitPrice ?? null,
+        total_cost: computedTotalCost ?? null,
         transaction_date: input.transaction_date || new Date().toISOString().split('T')[0],
         notes: input.notes || null
       })
@@ -339,6 +425,8 @@ export const materialService = {
       room_id: inserted.room_id || undefined,
       transaction_type: inserted.transaction_type as 'in' | 'out',
       quantity: Number(inserted.quantity),
+      unit_price: inserted.unit_price != null ? Number(inserted.unit_price) : effectiveUnitPrice,
+      total_cost: inserted.total_cost != null ? Number(inserted.total_cost) : computedTotalCost,
       transaction_date: inserted.transaction_date,
       notes: inserted.notes || undefined,
       created_at: inserted.created_at

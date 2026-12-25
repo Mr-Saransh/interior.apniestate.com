@@ -1,45 +1,123 @@
 // ==============================================================================
-// APNI ESTATE INTERIORS - APPROVAL WORKFLOWS PAGE (ENTERPRISE)
-// Multi-tenant governance for Purchase Orders, Expenses, and Financial Commitments
+// APNI ESTATE INTERIORS - CENTRALIZED CORE OPERATIONS APPROVAL WORKFLOW
+// Governance for Material Requests, Expenses, Purchase Requests, Quotations & Payments
 // ==============================================================================
 
 import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../context/AppContext';
 import { useAuth } from '../context/AuthContext';
-import { ApprovalRequest, ApprovalEntityType, ApprovalStatus } from '../types';
+import { ApprovalRequest, ApprovalEntityType, CustomRole, Quotation } from '../types';
 import { approvalService } from '../services/approvalService';
-import { INITIAL_APPROVAL_REQUESTS } from '../data/mockData';
-import { formatINR, formatDate } from '../utils/formatters';
+import { quotationService } from '../services/quotationService';
+import { roleService } from '../services/roleService';
+import { hasPermission } from '../lib/permissions';
+import { INITIAL_APPROVAL_REQUESTS, INITIAL_CUSTOM_ROLES } from '../data/mockData';
+import { formatINR } from '../utils/formatters';
 import { 
   ShieldCheck, 
   CheckCircle2, 
   XCircle, 
   Clock, 
   Search, 
-  Filter, 
   Plus, 
   ShoppingBag, 
   Receipt, 
+  Package,
+  FileCheck2,
+  CreditCard,
   User, 
   Calendar,
-  AlertCircle,
-  FileText,
-  Building,
   Check,
-  X
+  X,
+  FolderKanban
 } from 'lucide-react';
 import { Modal } from '../components/common/Modal';
 
+const DEMO_APPROVALS_STORAGE_KEY = 'apni_estate_demo_approvals';
+const LOCAL_QUOTES_KEY = 'apni_estate_quotations';
+
+const ENTITY_META: Record<ApprovalEntityType, { label: string; badgeClass: string; iconClass: string }> = {
+  material_request: {
+    label: 'Material Request',
+    badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+    iconClass: 'bg-indigo-50 text-indigo-600 border border-indigo-200'
+  },
+  expense: {
+    label: 'Expense Claim',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    iconClass: 'bg-amber-50 text-amber-600 border border-amber-200'
+  },
+  purchase_request: {
+    label: 'Purchase Request',
+    badgeClass: 'bg-blue-50 text-[#1D4ED8] border-blue-200',
+    iconClass: 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
+  },
+  purchase_order: {
+    label: 'Purchase Request',
+    badgeClass: 'bg-blue-50 text-[#1D4ED8] border-blue-200',
+    iconClass: 'bg-blue-50 text-[#1D4ED8] border border-blue-200'
+  },
+  quotation: {
+    label: 'Quotation',
+    badgeClass: 'bg-purple-50 text-purple-700 border-purple-200',
+    iconClass: 'bg-purple-50 text-purple-600 border border-purple-200'
+  },
+  payment_request: {
+    label: 'Payment Request',
+    badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+    iconClass: 'bg-emerald-50 text-emerald-600 border border-emerald-200'
+  },
+  other: {
+    label: 'General Request',
+    badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+    iconClass: 'bg-slate-50 text-slate-600 border border-slate-200'
+  }
+};
+
+function EntityIcon({ type }: { type: ApprovalEntityType }) {
+  switch (type) {
+    case 'material_request':
+      return <Package className="w-5 h-5" />;
+    case 'purchase_request':
+    case 'purchase_order':
+      return <ShoppingBag className="w-5 h-5" />;
+    case 'quotation':
+      return <FileCheck2 className="w-5 h-5" />;
+    case 'payment_request':
+      return <CreditCard className="w-5 h-5" />;
+    default:
+      return <Receipt className="w-5 h-5" />;
+  }
+}
+
 export const ApprovalsPage: React.FC = () => {
-  const { purchases, expenses, teamMembers } = useApp();
+  const {
+    projects,
+    materials,
+    purchases,
+    expenses,
+    clientPayments,
+    teamMembers,
+    updateMaterial,
+    updateExpense,
+    addNotification
+  } = useApp();
   const { user, profile, organization, isDemoMode } = useAuth();
 
   const [rawRequests, setRawRequests] = useState<ApprovalRequest[]>(() => {
-    return isDemoMode ? INITIAL_APPROVAL_REQUESTS : [];
+    if (!isDemoMode) return [];
+    try {
+      const saved = localStorage.getItem(DEMO_APPROVALS_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : INITIAL_APPROVAL_REQUESTS;
+    } catch {
+      return INITIAL_APPROVAL_REQUESTS;
+    }
   });
+  const [quotations, setQuotations] = useState<Quotation[]>([]);
+  const [customRoles, setCustomRoles] = useState<CustomRole[]>(() => (isDemoMode ? INITIAL_CUSTOM_ROLES : []));
   const [loading, setLoading] = useState<boolean>(!isDemoMode);
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
-  const [entityFilter, setEntityFilter] = useState<'all' | 'purchase_order' | 'expense'>('all');
+  const [entityFilter, setEntityFilter] = useState<'all' | ApprovalEntityType>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   // Action decision modal
@@ -52,8 +130,9 @@ export const ApprovalsPage: React.FC = () => {
 
   // New Request Modal
   const [isNewModalOpen, setIsNewModalOpen] = useState<boolean>(false);
-  const [newEntityType, setNewEntityType] = useState<ApprovalEntityType>('purchase_order');
+  const [newEntityType, setNewEntityType] = useState<ApprovalEntityType>('material_request');
   const [newEntityId, setNewEntityId] = useState<string>('');
+  const [newProjectId, setNewProjectId] = useState<string>('');
   const [newTitle, setNewTitle] = useState<string>('');
   const [newDescription, setNewDescription] = useState<string>('');
   const [newAmount, setNewAmount] = useState<string>('');
@@ -61,17 +140,28 @@ export const ApprovalsPage: React.FC = () => {
   const [newError, setNewError] = useState<string>('');
   const [isCreating, setIsCreating] = useState<boolean>(false);
 
-  // Determine if caller can authorize reviews
-  const canReview = useMemo(() => {
+  // RBAC Permission evaluation
+  const canRequest = useMemo(() => {
+    if (isDemoMode) return true;
+    return hasPermission(profile, 'approvals.request', customRoles);
+  }, [profile, customRoles, isDemoMode]);
+
+  const canReviewRequest = (req?: ApprovalRequest | null) => {
     if (isDemoMode) return true;
     if (!profile) return false;
-    return profile.role === 'owner' || profile.role === 'admin';
-  }, [profile, isDemoMode]);
+    if (hasPermission(profile, 'approvals.review', customRoles)) return true;
+    return Boolean(req?.assigned_to && req.assigned_to === profile.id);
+  };
 
-  // Load approvals
+  // Load approvals, quotations & custom roles
   useEffect(() => {
     if (isDemoMode) {
-      setRawRequests(INITIAL_APPROVAL_REQUESTS);
+      try {
+        const storedQuotes = localStorage.getItem(LOCAL_QUOTES_KEY);
+        setQuotations(storedQuotes ? JSON.parse(storedQuotes) : []);
+      } catch {
+        setQuotations([]);
+      }
       setLoading(false);
       return;
     }
@@ -80,8 +170,14 @@ export const ApprovalsPage: React.FC = () => {
       try {
         setLoading(true);
         if (organization?.id) {
-          const data = await approvalService.getApprovalRequests(organization.id);
-          setRawRequests(data);
+          const [reqData, quoteData, roleData] = await Promise.all([
+            approvalService.getApprovalRequests(organization.id),
+            quotationService.getQuotations(organization.id).catch(() => []),
+            roleService.getCustomRoles(organization.id).catch(() => [])
+          ]);
+          setRawRequests(reqData);
+          setQuotations(quoteData);
+          setCustomRoles(roleData);
         }
       } catch (err: any) {
         console.error('[ApprovalsPage] Failed to fetch approvals:', err);
@@ -92,6 +188,16 @@ export const ApprovalsPage: React.FC = () => {
 
     load();
   }, [organization?.id, isDemoMode]);
+
+  useEffect(() => {
+    if (isDemoMode) {
+      try {
+        localStorage.setItem(DEMO_APPROVALS_STORAGE_KEY, JSON.stringify(rawRequests));
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [rawRequests, isDemoMode]);
 
   // Tab counts
   const counts = useMemo(() => {
@@ -110,14 +216,18 @@ export const ApprovalsPage: React.FC = () => {
         activeTab === 'all' ? true :
         req.status === activeTab;
 
-      const matchesEntity = 
-        entityFilter === 'all' ? true :
-        req.entity_type === entityFilter;
+      const matchesEntity =
+        entityFilter === 'all'
+          ? true
+          : entityFilter === 'purchase_request'
+          ? req.entity_type === 'purchase_request' || req.entity_type === 'purchase_order'
+          : req.entity_type === entityFilter;
 
       const q = searchQuery.toLowerCase();
       const matchesSearch = 
         req.title.toLowerCase().includes(q) ||
         (req.description && req.description.toLowerCase().includes(q)) ||
+        (req.projectName && req.projectName.toLowerCase().includes(q)) ||
         (req.requesterName && req.requesterName.toLowerCase().includes(q)) ||
         (req.review_notes && req.review_notes.toLowerCase().includes(q));
 
@@ -134,37 +244,68 @@ export const ApprovalsPage: React.FC = () => {
     setDecisionModalOpen(true);
   };
 
+  // Sync operational metadata safely on decision (never generating duplicate financial transactions)
+  const syncOperationalRecordStatus = async (req: ApprovalRequest, decision: 'approved' | 'rejected') => {
+    try {
+      if (req.entity_type === 'expense' || req.entity_type === 'payment_request') {
+        const matchedExpense = expenses.find((e) => e.id === req.entity_id);
+        if (matchedExpense) {
+          await updateExpense(matchedExpense.id, { approval_status: decision });
+        }
+      } else if (req.entity_type === 'material_request') {
+        const matchedMaterial = materials.find((m) => m.id === req.entity_id);
+        if (matchedMaterial) {
+          await updateMaterial(matchedMaterial.id, {});
+        }
+      }
+    } catch (syncErr) {
+      console.warn('[ApprovalsPage] Local status sync warning:', syncErr);
+    }
+  };
+
   // Submit Decision
   const handleDecisionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRequest) return;
+    if (!canReviewRequest(selectedRequest)) {
+      setActionError('Unauthorized: You do not have approval review permission for this item.');
+      return;
+    }
+    if (decisionType === 'rejected' && !reviewNotes.trim()) {
+      setActionError('A rejection remark is required.');
+      return;
+    }
 
     setIsProcessing(true);
     setActionError('');
 
     try {
-      if (isDemoMode) {
-        setRawRequests(prev => prev.map(r => r.id === selectedRequest.id ? {
-          ...r,
-          status: decisionType,
-          reviewed_at: new Date().toISOString(),
-          reviewed_by: user?.id || 'demo-reviewer',
-          reviewerName: profile?.full_name || 'Aarav Mehta',
-          review_notes: reviewNotes.trim() || undefined
-        } : r));
-        setDecisionModalOpen(false);
+      const reviewedAtIso = new Date().toISOString();
+      const reviewerDisplay = profile?.full_name || 'Studio Approver';
+
+      if (!isDemoMode) {
+        await approvalService.reviewApprovalRequest(selectedRequest.id, decisionType, reviewNotes, profile?.id || user?.id);
       } else {
-        await approvalService.reviewApprovalRequest(selectedRequest.id, decisionType, reviewNotes);
-        setRawRequests(prev => prev.map(r => r.id === selectedRequest.id ? {
-          ...r,
-          status: decisionType,
-          reviewed_at: new Date().toISOString(),
-          reviewed_by: user?.id,
-          reviewerName: profile?.full_name || 'Current User',
-          review_notes: reviewNotes.trim() || undefined
-        } : r));
-        setDecisionModalOpen(false);
+        await syncOperationalRecordStatus(selectedRequest, decisionType);
       }
+
+      setRawRequests(prev => prev.map(r => r.id === selectedRequest.id ? {
+        ...r,
+        status: decisionType,
+        reviewed_at: reviewedAtIso,
+        reviewed_by: profile?.id || user?.id || 'demo-reviewer',
+        reviewerName: reviewerDisplay,
+        review_notes: reviewNotes.trim() || undefined
+      } : r));
+
+      addNotification({
+        title: `Approval ${decisionType === 'approved' ? 'Approved' : 'Rejected'}`,
+        description: `${selectedRequest.title} • Reviewed by ${reviewerDisplay}`,
+        type: decisionType === 'approved' ? 'update' : 'alert',
+        projectId: selectedRequest.project_id
+      });
+
+      setDecisionModalOpen(false);
     } catch (err: any) {
       setActionError(err.message || 'Failed to process approval decision.');
     } finally {
@@ -174,8 +315,9 @@ export const ApprovalsPage: React.FC = () => {
 
   // Open New Request Modal
   const openNewRequestModal = () => {
-    setNewEntityType('purchase_order');
+    setNewEntityType('material_request');
     setNewEntityId('');
+    setNewProjectId('');
     setNewTitle('');
     setNewDescription('');
     setNewAmount('');
@@ -187,16 +329,48 @@ export const ApprovalsPage: React.FC = () => {
   // Auto-populate when selecting entity
   const handleEntitySelect = (id: string) => {
     setNewEntityId(id);
-    if (newEntityType === 'purchase_order') {
+    if (newEntityType === 'material_request') {
+      const mat = materials.find(m => m.id === id);
+      if (mat) {
+        const qty = Number(mat.quantity_required ?? mat.quantity_ordered ?? 1);
+        const rate = Number(mat.actual_rate ?? mat.estimated_rate ?? 0);
+        setNewProjectId(mat.project_id || '');
+        setNewTitle(`Material Request: ${mat.name} (${qty} ${mat.unit})`);
+        setNewAmount(rate > 0 ? String(Math.round(qty * rate)) : '');
+      }
+    } else if (newEntityType === 'purchase_request' || newEntityType === 'purchase_order') {
       const po = purchases.find(p => p.id === id);
       if (po) {
-        setNewTitle(`PO-${po.po_number}: ${po.vendorName || 'Vendor'} Procurement`);
+        setNewProjectId(po.project_id || '');
+        setNewTitle(`Purchase Request ${po.po_number}: ${po.vendorName || 'Vendor'}`);
         setNewAmount(String(po.total_amount || ''));
+      }
+    } else if (newEntityType === 'quotation') {
+      const q = quotations.find(qt => qt.id === id);
+      if (q) {
+        setNewProjectId(q.project_id || '');
+        setNewTitle(`Quotation Review: ${q.quote_number} (${q.project_snapshot?.name || 'Client Quote'})`);
+        setNewAmount(String(q.total || ''));
+      }
+    } else if (newEntityType === 'payment_request') {
+      const exp = expenses.find(e => e.id === id);
+      if (exp) {
+        setNewProjectId(exp.projectId || '');
+        setNewTitle(`Payment Authorization: ${exp.title} (${exp.vendor || 'Vendor'})`);
+        setNewAmount(String(exp.amount || ''));
+      } else {
+        const cp = clientPayments.find(c => c.id === id);
+        if (cp) {
+          setNewProjectId(cp.project_id || '');
+          setNewTitle(`Payment Milestone: ${cp.title}`);
+          setNewAmount(String(cp.amount || ''));
+        }
       }
     } else {
       const exp = expenses.find(e => e.id === id);
       if (exp) {
-        setNewTitle(`EXP: ${exp.title} (${exp.category})`);
+        setNewProjectId(exp.projectId || '');
+        setNewTitle(`Expense Claim: ${exp.title} (${exp.category})`);
         setNewAmount(String(exp.amount || ''));
       }
     }
@@ -205,12 +379,16 @@ export const ApprovalsPage: React.FC = () => {
   // Create Request Submit
   const handleNewRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canRequest) {
+      setNewError('You do not have permission to submit approval requests.');
+      return;
+    }
     if (!newTitle.trim()) {
-      setNewError('Title is required.');
+      setNewError('Subject / title is required.');
       return;
     }
     if (!newEntityId) {
-      setNewError('Please select a valid referencing entity.');
+      setNewError('Please select a valid referencing item.');
       return;
     }
 
@@ -220,16 +398,22 @@ export const ApprovalsPage: React.FC = () => {
     try {
       const amountNum = newAmount ? parseFloat(newAmount) : undefined;
       const requesterId = profile?.id || user?.id || 'demo-requester';
+      const requesterDisplay = profile?.full_name || 'Team Member';
+      const assigneeMember = teamMembers.find(m => m.id === newAssignedTo);
+      const projRef = projects.find(p => p.id === newProjectId);
 
       if (isDemoMode) {
         const newReq: ApprovalRequest = {
           id: `appr-${Date.now()}`,
           organization_id: 'demo-org',
+          project_id: newProjectId || undefined,
+          projectName: projRef?.name,
           entity_type: newEntityType,
           entity_id: newEntityId,
           requested_by: requesterId,
-          requesterName: profile?.full_name || 'Aarav Mehta',
+          requesterName: requesterDisplay,
           assigned_to: newAssignedTo || undefined,
+          assigneeName: assigneeMember?.full_name,
           status: 'pending',
           title: newTitle.trim(),
           description: newDescription.trim() || undefined,
@@ -237,10 +421,10 @@ export const ApprovalsPage: React.FC = () => {
           requested_at: new Date().toISOString()
         };
         setRawRequests(prev => [newReq, ...prev]);
-        setIsNewModalOpen(false);
       } else {
         if (!organization?.id) throw new Error('No active organization.');
         const created = await approvalService.createApprovalRequest(organization.id, {
+          project_id: newProjectId || undefined,
           entity_type: newEntityType,
           entity_id: newEntityId,
           requested_by: requesterId,
@@ -250,8 +434,15 @@ export const ApprovalsPage: React.FC = () => {
           amount: amountNum
         });
         setRawRequests(prev => [created, ...prev]);
-        setIsNewModalOpen(false);
       }
+
+      addNotification({
+        title: `Approval Submitted: ${ENTITY_META[newEntityType]?.label || 'Request'}`,
+        description: `${newTitle.trim()}${amountNum ? ` (${formatINR(amountNum)})` : ''} • By ${requesterDisplay}`,
+        type: 'alert',
+        projectId: newProjectId || undefined
+      });
+      setIsNewModalOpen(false);
     } catch (err: any) {
       setNewError(err.message || 'Failed to submit approval request.');
     } finally {
@@ -315,9 +506,12 @@ export const ApprovalsPage: React.FC = () => {
             onChange={e => setEntityFilter(e.target.value as any)}
             className="px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none"
           >
-            <option value="all">All Entities</option>
-            <option value="purchase_order">Purchase Orders Only</option>
-            <option value="expense">Expenses Only</option>
+            <option value="all">All Categories</option>
+            <option value="material_request">Material Requests</option>
+            <option value="expense">Expenses</option>
+            <option value="purchase_request">Purchase Requests</option>
+            <option value="quotation">Quotations</option>
+            <option value="payment_request">Payment Requests</option>
           </select>
 
           <div className="relative flex-1 sm:w-64">
@@ -351,7 +545,8 @@ export const ApprovalsPage: React.FC = () => {
           {filteredRequests.map(req => {
             const isPending = req.status === 'pending';
             const isApproved = req.status === 'approved';
-            const isRejected = req.status === 'rejected';
+            const meta = ENTITY_META[req.entity_type] || ENTITY_META.other;
+            const userCanDecide = canReviewRequest(req);
 
             return (
               <div 
@@ -360,23 +555,21 @@ export const ApprovalsPage: React.FC = () => {
               >
                 {/* Left: Info */}
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                  <div className={`p-2.5 rounded-xl shrink-0 mt-0.5 ${
-                    req.entity_type === 'purchase_order'
-                      ? 'bg-blue-50 text-blue-600 border border-blue-200'
-                      : 'bg-amber-50 text-amber-600 border border-amber-200'
-                  }`}>
-                    {req.entity_type === 'purchase_order' ? (
-                      <ShoppingBag className="w-5 h-5" />
-                    ) : (
-                      <Receipt className="w-5 h-5" />
-                    )}
+                  <div className={`p-2.5 rounded-xl shrink-0 mt-0.5 ${meta.iconClass}`}>
+                    <EntityIcon type={req.entity_type} />
                   </div>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap mb-1">
-                      <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded bg-slate-100 text-slate-700">
-                        {req.entity_type === 'purchase_order' ? 'Purchase Order' : 'Expense Claim'}
+                      <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded border ${meta.badgeClass}`}>
+                        {meta.label}
                       </span>
+                      {req.projectName && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-600 inline-flex items-center gap-1">
+                          <FolderKanban className="w-3 h-3" />
+                          <span>{req.projectName}</span>
+                        </span>
+                      )}
                       <h3 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight truncate">
                         {req.title}
                       </h3>
@@ -396,13 +589,13 @@ export const ApprovalsPage: React.FC = () => {
 
                       <div className="flex items-center gap-1">
                         <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                        <span>{formatDate(req.requested_at)}</span>
+                        <span>{new Date(req.requested_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
                       </div>
 
                       {req.reviewed_at && (
                         <div className="flex items-center gap-1">
                           <CheckCircle2 className="w-3.5 h-3.5 text-slate-400" />
-                          <span>Reviewed by: <strong className="text-slate-700">{req.reviewerName || 'Admin'}</strong> ({formatDate(req.reviewed_at)})</span>
+                          <span>Reviewed by: <strong className="text-slate-700">{req.reviewerName || 'Approver'}</strong> ({new Date(req.reviewed_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })})</span>
                         </div>
                       )}
                     </div>
@@ -436,12 +629,12 @@ export const ApprovalsPage: React.FC = () => {
                     }`}>
                       {isPending && <Clock className="w-3.5 h-3.5" />}
                       {isApproved && <CheckCircle2 className="w-3.5 h-3.5" />}
-                      {isRejected && <XCircle className="w-3.5 h-3.5" />}
+                      {!isPending && !isApproved && <XCircle className="w-3.5 h-3.5" />}
                       <span>{req.status}</span>
                     </span>
 
                     {/* Decision CTA buttons if pending and user authorized */}
-                    {isPending && canReview && (
+                    {isPending && userCanDecide && (
                       <div className="flex items-center gap-1.5 ml-1">
                         <button
                           type="button"
@@ -563,13 +756,17 @@ export const ApprovalsPage: React.FC = () => {
               <select
                 value={newEntityType}
                 onChange={e => {
-                  setNewEntityType(e.target.value as any);
+                  setNewEntityType(e.target.value as ApprovalEntityType);
                   setNewEntityId('');
+                  setNewProjectId('');
                 }}
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none"
               >
-                <option value="purchase_order">Purchase Order (PO)</option>
-                <option value="expense">Project Expense Claim</option>
+                <option value="material_request">Material Request</option>
+                <option value="expense">Expense Claim</option>
+                <option value="purchase_request">Purchase Request</option>
+                <option value="quotation">Quotation</option>
+                <option value="payment_request">Payment Request</option>
               </select>
             </div>
 
@@ -583,20 +780,32 @@ export const ApprovalsPage: React.FC = () => {
                 required
                 className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 focus:bg-white focus:outline-none"
               >
-                <option value="">-- Choose item to approve --</option>
-                {newEntityType === 'purchase_order' ? (
-                  purchases.map(po => (
-                    <option key={po.id} value={po.id}>
-                      {po.po_number} - {po.vendorName || 'Vendor'} ({formatINR(po.total_amount)})
-                    </option>
-                  ))
-                ) : (
-                  expenses.map(exp => (
-                    <option key={exp.id} value={exp.id}>
-                      {exp.title} - {exp.category} ({formatINR(exp.amount)})
-                    </option>
-                  ))
-                )}
+                <option value="">-- Choose record to approve --</option>
+                {newEntityType === 'material_request' && materials.map(m => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.quantity_required || m.quantity_ordered || 1} {m.unit})
+                  </option>
+                ))}
+                {(newEntityType === 'purchase_request' || newEntityType === 'purchase_order') && purchases.map(po => (
+                  <option key={po.id} value={po.id}>
+                    {po.po_number} - {po.vendorName || 'Vendor'} ({formatINR(po.total_amount)})
+                  </option>
+                ))}
+                {newEntityType === 'quotation' && quotations.map(q => (
+                  <option key={q.id} value={q.id}>
+                    {q.quote_number} ({formatINR(q.total)})
+                  </option>
+                ))}
+                {(newEntityType === 'expense' || newEntityType === 'payment_request') && expenses.map(exp => (
+                  <option key={exp.id} value={exp.id}>
+                    {exp.title} - {exp.category} ({formatINR(exp.amount)})
+                  </option>
+                ))}
+                {newEntityType === 'payment_request' && clientPayments.map(cp => (
+                  <option key={cp.id} value={cp.id}>
+                    Stage: {cp.title} ({formatINR(cp.amount)})
+                  </option>
+                ))}
               </select>
             </div>
 

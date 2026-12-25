@@ -146,7 +146,7 @@ export const ExpensesPage: React.FC = () => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white border border-[#E5E7EB] rounded-xl p-3.5">
           <div className="flex items-center justify-between text-xs mb-1">
-            <span className="font-semibold text-slate-700">Total Spent</span>
+            <span className="font-semibold text-slate-700">Outgoing (Site &amp; Material)</span>
             <div className="w-7 h-7 rounded-lg bg-blue-50 text-[#1D4ED8] flex items-center justify-center">
               <Receipt className="w-3.5 h-3.5" />
             </div>

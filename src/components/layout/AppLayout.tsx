@@ -11,7 +11,7 @@ import {
   UserPlus, 
   FileCheck2, 
   Plus, 
-  Menu
+  CalendarDays
 } from 'lucide-react';
 
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -22,8 +22,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
     dismissModeTransition,
     currentPage, 
     setCurrentPage, 
-    setIsNewProjectModalOpen,
-    setIsMobileMenuOpen 
+    setIsNewProjectModalOpen
   } = useApp();
 
   const handleMobilePrimaryAction = () => {
@@ -97,11 +96,11 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
 
             <button
               type="button"
-              onClick={() => setIsMobileMenuOpen(true)}
-              className="mobile-bottom-nav-btn"
+              onClick={() => setCurrentPage('calendar')}
+              className={`mobile-bottom-nav-btn ${currentPage === 'calendar' ? 'active' : ''}`}
             >
-              <Menu className="nav-icon" />
-              <span>More</span>
+              <CalendarDays className="nav-icon" />
+              <span>Schedule</span>
             </button>
           </>
         ) : (
@@ -145,11 +144,11 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
 
             <button
               type="button"
-              onClick={() => setIsMobileMenuOpen(true)}
-              className="mobile-bottom-nav-btn"
+              onClick={() => setCurrentPage('clients')}
+              className={`mobile-bottom-nav-btn ${currentPage === 'clients' ? 'active' : ''}`}
             >
-              <Menu className="nav-icon" />
-              <span>More</span>
+              <Users className="nav-icon" />
+              <span>Clients</span>
             </button>
           </>
         )}

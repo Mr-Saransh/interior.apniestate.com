@@ -84,7 +84,6 @@ export type NavigationPage =
   | 'leads'
   | 'quotations'
   | 'change-requests'
-  | 'site-controls'
   | 'client-portal'
   | 'tasks'
   | 'team'
@@ -96,7 +95,6 @@ export type NavigationPage =
   | 'documents'
   | 'vendors'
   | 'payments'
-  | 'purchases'
   | 'reports'
   | 'management'
   | 'branches'
@@ -120,8 +118,7 @@ export type ProjectDetailTab =
   | 'Notes'
   | 'Tasks'
   | 'Documents'
-  | 'Payments'
-  | 'Purchases';
+  | 'Payments';
 
 interface AppContextType {
   workspaceMode: WorkspaceMode;
@@ -326,6 +323,7 @@ interface AppContextType {
   deleteCalendarEvent: (id: string) => void;
   markNotificationRead: (id: string) => void;
   markAllNotificationsRead: () => void;
+  addNotification: (input: Omit<NotificationItem, 'id' | 'time' | 'read'>) => void;
   resetToDemoData: () => void;
   refreshData: () => Promise<void>;
   
@@ -546,7 +544,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setCurrentPage((prevPage) => {
         if (targetMode === 'crm') {
-          if (['overview', 'projects', 'project-detail', 'expenses', 'purchases', 'site-controls', 'budget'].includes(prevPage)) {
+          if (['overview', 'projects', 'project-detail', 'expenses', 'budget'].includes(prevPage)) {
             return 'overview';
           }
         } else {
@@ -1601,7 +1599,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           title: taskData.title,
           description: taskData.description,
           assigned_to: taskData.assigned_to,
-          due_date: taskData.due_date || taskData.dueDate,
+          scheduled_date: taskData.scheduled_date || taskData.scheduledDate || taskData.due_date || taskData.dueDate,
+          due_date: taskData.due_date || taskData.dueDate || taskData.scheduled_date || taskData.scheduledDate,
           priority: taskData.priority,
           status: taskData.status
         });
@@ -1610,15 +1609,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
+    const scheduledVal = taskData.scheduled_date || taskData.scheduledDate || taskData.due_date || taskData.dueDate;
+    const dueVal = taskData.due_date || taskData.dueDate || scheduledVal;
     const newTask: Task = created || {
       ...taskData,
       id: `task-${Date.now()}`,
       organization_id: organization?.id || 'default-org',
+      scheduled_date: scheduledVal,
+      scheduledDate: scheduledVal,
+      due_date: dueVal,
+      dueDate: dueVal,
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString()
     };
 
     setTasks(prev => [newTask, ...prev]);
+
+    const assignee = teamMembers.find(m => m.id === newTask.assigned_to);
+    const projectRef = projects.find(p => p.id === (newTask.project_id || newTask.projectId));
+    const taskNotif: NotificationItem = {
+      id: `notif-task-${Date.now()}`,
+      organization_id: organization?.id,
+      title: assignee ? `Task Assigned to ${assignee.full_name}` : `New Task Created`,
+      description: `${newTask.title}${projectRef ? ` • ${projectRef.name}` : ''}${scheduledVal ? ` • ${scheduledVal}` : ''}`,
+      time: 'Just now',
+      read: false,
+      type: 'update',
+      projectId: newTask.project_id || newTask.projectId
+    };
+    setNotifications(prev => [taskNotif, ...prev]);
+
     return newTask;
   };
 
@@ -1630,6 +1650,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           title: updates.title,
           description: updates.description,
           assigned_to: updates.assigned_to,
+          scheduled_date: updates.scheduled_date || updates.scheduledDate,
           due_date: updates.due_date || updates.dueDate,
           priority: updates.priority,
           status: updates.status
@@ -2706,6 +2727,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
+    const estRate = Number(input.estimated_rate) || 0;
+    const actRate = input.actual_rate !== undefined ? Number(input.actual_rate) : undefined;
+    const qtyReq = Number(input.quantity_required ?? input.quantity_ordered ?? 0);
+    const qtyOrd = Number(input.quantity_ordered ?? 0);
+    const qtyRec = Number(input.quantity_received ?? (input.initial_quantity || 0));
+    const effectiveQty = qtyRec > 0 ? qtyRec : (qtyOrd > 0 ? qtyOrd : qtyReq);
+
     const newMat: Material = {
       id: `mat-${Date.now()}`,
       organization_id: organization?.id || 'demo-org',
@@ -2714,7 +2742,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       name: input.name,
       category: input.category,
       unit: input.unit || 'pcs',
-      quantity_ordered: input.quantity_ordered || 0,
+      quantity_required: qtyReq,
+      quantity_ordered: qtyOrd,
+      quantity_received: qtyRec,
+      estimated_rate: estRate,
+      actual_rate: actRate,
+      total_cost: Number((effectiveQty * (actRate ?? estRate)).toFixed(2)),
+      supplier: input.supplier,
+      delivery_status: input.delivery_status || (qtyRec > 0 ? 'Received' : qtyOrd > 0 ? 'Ordered' : 'Pending'),
       minimum_stock: input.minimum_stock || 0,
       notes: input.notes,
       created_at: new Date().toISOString(),
@@ -2723,6 +2758,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setMaterials(prev => [...prev, newMat]);
 
     if (input.initial_quantity && input.initial_quantity > 0) {
+      const unitPrice = actRate ?? estRate;
       const initialTx: MaterialTransaction = {
         id: `tx-${Date.now()}`,
         organization_id: organization?.id || 'demo-org',
@@ -2731,6 +2767,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         room_id: input.room_id,
         transaction_type: 'in',
         quantity: input.initial_quantity,
+        unit_price: unitPrice,
+        total_cost: Number((input.initial_quantity * unitPrice).toFixed(2)),
         transaction_date: new Date().toISOString().split('T')[0],
         notes: 'Initial / Opening Stock',
         created_at: new Date().toISOString()
@@ -2752,10 +2790,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     const existing = materials.find(m => m.id === id);
+    const mergedEst = updates.estimated_rate !== undefined ? Number(updates.estimated_rate) : (existing?.estimated_rate ?? 0);
+    const mergedAct = updates.actual_rate !== undefined ? Number(updates.actual_rate) : existing?.actual_rate;
+    const mergedQtyReq = updates.quantity_required !== undefined ? Number(updates.quantity_required) : (existing?.quantity_required ?? 0);
+    const mergedQtyOrd = updates.quantity_ordered !== undefined ? Number(updates.quantity_ordered) : (existing?.quantity_ordered ?? 0);
+    const mergedQtyRec = updates.quantity_received !== undefined ? Number(updates.quantity_received) : (existing?.quantity_received ?? 0);
+    const effectiveQty = mergedQtyRec > 0 ? mergedQtyRec : (mergedQtyOrd > 0 ? mergedQtyOrd : mergedQtyReq);
     const updated: Material = {
       ...(existing || {}),
       ...updates,
       id,
+      estimated_rate: mergedEst,
+      actual_rate: mergedAct,
+      total_cost: Number((effectiveQty * (mergedAct ?? mergedEst)).toFixed(2)),
       updated_at: new Date().toISOString()
     } as Material;
     setMaterials(prev => prev.map(m => m.id === id ? updated : m));
@@ -2794,6 +2841,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (input.transaction_type === 'out' && input.quantity > summary.available) {
       throw new Error(`Only ${summary.available} available. Cannot stock out ${input.quantity}.`);
     }
+    const targetMaterial = materials.find(m => m.id === input.material_id);
+    const unitPrice = input.unit_price !== undefined
+      ? Number(input.unit_price)
+      : (targetMaterial?.actual_rate ?? targetMaterial?.estimated_rate ?? 0);
     const newTx: MaterialTransaction = {
       id: `tx-${Date.now()}`,
       organization_id: organization?.id || 'demo-org',
@@ -2802,11 +2853,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       room_id: input.room_id,
       transaction_type: input.transaction_type,
       quantity: input.quantity,
+      unit_price: unitPrice,
+      total_cost: Number((input.quantity * unitPrice).toFixed(2)),
       transaction_date: input.transaction_date || new Date().toISOString().split('T')[0],
       notes: input.notes,
       created_at: new Date().toISOString()
     };
     setMaterialTransactions(prev => [newTx, ...prev]);
+
+    if (input.transaction_type === 'in' && targetMaterial) {
+      const nextReceived = (targetMaterial.quantity_received ?? summary.total_in) + input.quantity;
+      setMaterials(prev => prev.map(m => {
+        if (m.id !== targetMaterial.id) return m;
+        const nextAct = input.unit_price !== undefined ? Number(input.unit_price) : m.actual_rate;
+        const effRate = nextAct ?? m.estimated_rate ?? 0;
+        const nextOrd = m.quantity_ordered || 0;
+        const effQty = nextReceived > 0 ? nextReceived : nextOrd;
+        return {
+          ...m,
+          quantity_received: nextReceived,
+          actual_rate: nextAct,
+          total_cost: Number((effQty * effRate).toFixed(2)),
+          delivery_status: nextOrd > 0 && nextReceived < nextOrd ? 'Partially Received' : 'Received',
+          updated_at: new Date().toISOString()
+        };
+      }));
+    }
     return newTx;
   };
 
@@ -2852,6 +2924,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (!input.reason.trim()) throw new Error('A reason is required to record wastage.');
     const now = new Date().toISOString();
+    const unitPrice = material.actual_rate ?? material.estimated_rate ?? 0;
     const transaction: MaterialTransaction = {
       id: `wastage-tx-${Date.now()}`,
       organization_id: organization?.id || 'demo-org',
@@ -2860,6 +2933,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       room_id: material.room_id,
       transaction_type: 'out',
       quantity: input.quantity,
+      unit_price: unitPrice,
+      total_cost: Number((input.quantity * unitPrice).toFixed(2)),
       transaction_date: input.wastageDate,
       notes: `Wastage: ${input.reason.trim()}`,
       created_at: now
@@ -3141,6 +3216,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
   };
 
+  const addNotification = (input: Omit<NotificationItem, 'id' | 'time' | 'read'>) => {
+    const newNotif: NotificationItem = {
+      ...input,
+      id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      time: 'Just now',
+      read: false,
+      organization_id: input.organization_id || organization?.id
+    };
+    setNotifications(prev => [newNotif, ...prev]);
+  };
+
   const resetToDemoData = () => {
     localStorage.removeItem('apni_estate_demo_clients');
     localStorage.removeItem('apni_estate_demo_projects');
@@ -3380,6 +3466,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteCalendarEvent,
         markNotificationRead,
         markAllNotificationsRead,
+        addNotification,
         resetToDemoData,
         refreshData: loadRemoteData,
         stats,

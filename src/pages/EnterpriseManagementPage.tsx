@@ -313,10 +313,10 @@ export const EnterpriseManagementPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Actual Expenses Incurred */}
+        {/* Actual Outgoing Expenses */}
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[11px] font-semibold text-slate-500">Actual Cost</span>
+            <span className="text-[11px] font-semibold text-slate-500">Outgoing</span>
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
           </div>
           <div className="text-xl sm:text-2xl font-bold font-display text-slate-900 mt-1">
@@ -324,10 +324,10 @@ export const EnterpriseManagementPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Revenue Collected */}
+        {/* Incoming Revenue */}
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-slate-500 mb-1">
-            <span className="text-[11px] font-semibold text-slate-500">Revenue Received</span>
+            <span className="text-[11px] font-semibold text-slate-500">Incoming</span>
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
           </div>
           <div className="text-xl sm:text-2xl font-bold font-display text-slate-900 mt-1">
@@ -356,27 +356,27 @@ export const EnterpriseManagementPage: React.FC = () => {
         {/* Outstanding Receivables */}
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 border-l-4 border-l-blue-500">
           <span className="text-[11px] font-semibold text-slate-500 block mb-1">
-            Pending Receivables
+            Expected Incoming
           </span>
           <div className="text-lg font-bold text-slate-900">
             {formatINR(financialTotals.outstandingCollections)}
           </div>
         </div>
 
-        {/* Committed Procurement */}
+        {/* Historical Committed Procurement */}
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 border-l-4 border-l-purple-500">
           <span className="text-[11px] font-semibold text-slate-500 block mb-1">
-            Committed POs
+            Committed Commitments
           </span>
           <div className="text-lg font-bold text-slate-900">
             {formatINR(financialTotals.committedProcurement)}
           </div>
         </div>
 
-        {/* Realized Cash Balance */}
+        {/* Realized Net Cash Flow */}
         <div className="bg-white border border-[#E5E7EB] rounded-2xl p-3.5 border-l-4 border-l-emerald-500">
           <span className="text-[11px] font-semibold text-slate-500 block mb-1">
-            Net Cash Balance
+            Net Cash Flow
           </span>
           <div className={`text-lg font-bold ${
             financialTotals.realizedCashPosition >= 0 ? 'text-emerald-700' : 'text-rose-700'

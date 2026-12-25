@@ -11,6 +11,7 @@ export interface CreateTaskInput {
   title: string;
   description?: string;
   assigned_to?: string;
+  scheduled_date?: string;
   due_date?: string;
   priority?: TaskPriority;
   status?: TaskStatus;
@@ -21,6 +22,7 @@ export interface UpdateTaskInput {
   title?: string;
   description?: string;
   assigned_to?: string;
+  scheduled_date?: string;
   due_date?: string;
   priority?: TaskPriority;
   status?: TaskStatus;
@@ -97,6 +99,8 @@ export const taskService = {
       description: item.description || '',
       assigned_to: item.assigned_to,
       assigned_staff_name: item.assigned_profile?.full_name,
+      scheduled_date: item.scheduled_date || item.due_date,
+      scheduledDate: item.scheduled_date || item.due_date,
       due_date: item.due_date,
       dueDate: item.due_date,
       priority: DB_TASK_PRIORITY_TO_UI[item.priority] || 'Medium',
@@ -121,7 +125,8 @@ export const taskService = {
         title: input.title.trim(),
         description: input.description?.trim() || null,
         assigned_to: input.assigned_to || null,
-        due_date: input.due_date || null,
+        scheduled_date: input.scheduled_date || input.due_date || null,
+        due_date: input.due_date || input.scheduled_date || null,
         priority: dbPriority,
         status: dbStatus
       })
@@ -151,6 +156,8 @@ export const taskService = {
       description: data.description || '',
       assigned_to: data.assigned_to,
       assigned_staff_name: data.assigned_profile?.full_name,
+      scheduled_date: data.scheduled_date || data.due_date,
+      scheduledDate: data.scheduled_date || data.due_date,
       due_date: data.due_date,
       dueDate: data.due_date,
       priority: DB_TASK_PRIORITY_TO_UI[data.priority] || 'Medium',
@@ -169,6 +176,7 @@ export const taskService = {
     if (updates.description !== undefined) payload.description = updates.description?.trim() || null;
     if (updates.project_id !== undefined) payload.project_id = updates.project_id || null;
     if (updates.assigned_to !== undefined) payload.assigned_to = updates.assigned_to || null;
+    if (updates.scheduled_date !== undefined) payload.scheduled_date = updates.scheduled_date || null;
     if (updates.due_date !== undefined) payload.due_date = updates.due_date || null;
     if (updates.priority !== undefined) {
       payload.priority = UI_TASK_PRIORITY_TO_DB[updates.priority] || updates.priority.toLowerCase();

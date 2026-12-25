@@ -44,7 +44,6 @@ export const OverviewPage: React.FC = () => {
     projects,
     tasks,
     updateTask,
-    purchases,
     expenses,
     leads,
     clientPayments,
@@ -123,9 +122,16 @@ export const OverviewPage: React.FC = () => {
     [clientPayments]
   );
 
-  const openOrdersCount = purchases.filter(
-    (po) => !['Received', 'Delivered', 'Cancelled', 'received', 'delivered', 'cancelled'].includes(po.status)
-  ).length;
+  const outgoingPaid = useMemo(() => {
+    const settled = expenses.reduce((sum, exp) => {
+      if (!exp.paymentStatus || exp.paymentStatus === 'Paid') return sum + Number(exp.amount || 0);
+      if (exp.paymentStatus === 'Partially Paid') return sum + Number(exp.paidAmount || 0);
+      return sum;
+    }, 0);
+    return settled > 0 || expenses.length > 0 ? settled : totalSpent;
+  }, [expenses, totalSpent]);
+
+  const netCashFlow = totalCollected - outgoingPaid;
 
   const projectBudgetChartData = useMemo(
     () =>
@@ -603,19 +609,19 @@ export const OverviewPage: React.FC = () => {
         </div>
 
         <div
-          onClick={() => setCurrentPage('budget')}
+          onClick={() => setCurrentPage('payments')}
           className="bg-white border border-[#E5E7EB] hover:border-[#1D4ED8] rounded-xl p-3.5 cursor-pointer transition-colors"
         >
           <div className="flex items-center justify-between text-xs text-[#64748B] mb-1">
-            <span className="font-semibold text-slate-700">Committed</span>
-            <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-              <Layers className="w-3.5 h-3.5" />
+            <span className="font-semibold text-slate-700">Incoming</span>
+            <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
+              <IndianRupee className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="text-xl font-bold text-[#111827] tabular-nums">{formatINRCompact(totalBudget)}</div>
-          <div className="flex items-center gap-1.5 mt-1 text-[11px] text-slate-500">
-            <span className="w-1.5 h-1.5 rounded-full bg-indigo-500" />
-            <span>{projects.length} sites</span>
+          <div className="text-xl font-bold text-[#111827] tabular-nums">{formatINRCompact(totalCollected)}</div>
+          <div className="flex items-center gap-1.5 mt-1 text-[11px] text-emerald-700 font-medium">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span>Money received</span>
           </div>
         </div>
 
@@ -624,32 +630,34 @@ export const OverviewPage: React.FC = () => {
           className="bg-white border border-[#E5E7EB] hover:border-[#1D4ED8] rounded-xl p-3.5 cursor-pointer transition-colors"
         >
           <div className="flex items-center justify-between text-xs text-[#64748B] mb-1">
-            <span className="font-semibold text-slate-700">Total Spent</span>
+            <span className="font-semibold text-slate-700">Outgoing</span>
             <div className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
               <Receipt className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="text-xl font-bold text-[#111827] tabular-nums">{formatINRCompact(totalSpent)}</div>
+          <div className="text-xl font-bold text-[#111827] tabular-nums">{formatINRCompact(outgoingPaid)}</div>
           <div className="flex items-center gap-1.5 mt-1 text-[11px] text-slate-500">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-            <span>Ledger</span>
+            <span>Money paid</span>
           </div>
         </div>
 
         <div
-          onClick={() => setCurrentPage('payments')}
+          onClick={() => setCurrentPage('budget')}
           className="bg-white border border-[#E5E7EB] hover:border-[#1D4ED8] rounded-xl p-3.5 cursor-pointer transition-colors"
         >
           <div className="flex items-center justify-between text-xs text-[#64748B] mb-1">
-            <span className="font-semibold text-slate-700">Collected</span>
-            <div className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <IndianRupee className="w-3.5 h-3.5" />
+            <span className="font-semibold text-slate-700">Net Cash Flow</span>
+            <div className="w-7 h-7 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
+              <Layers className="w-3.5 h-3.5" />
             </div>
           </div>
-          <div className="text-xl font-bold text-[#111827] tabular-nums">{formatINRCompact(totalCollected)}</div>
-          <div className="flex items-center gap-1.5 mt-1 text-[11px] text-emerald-700 font-medium">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-            <span>Received</span>
+          <div className={`text-xl font-bold tabular-nums ${netCashFlow >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+            {formatINRCompact(netCashFlow)}
+          </div>
+          <div className="flex items-center gap-1.5 mt-1 text-[11px] text-slate-500">
+            <span className={`w-1.5 h-1.5 rounded-full ${netCashFlow >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
+            <span>Budget {formatINRCompact(totalBudget)}</span>
           </div>
         </div>
       </div>

@@ -70,8 +70,8 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'documents.manage', label: 'Document Vault', category: 'Site & Ops', description: 'Upload and organize site CAD drawings, contracts, and renders.' },
 
   // Governance & Approvals
-  { key: 'approvals.request', label: 'Submit Approvals', category: 'Governance', description: 'Submit purchase orders and expenses for managerial review.' },
-  { key: 'approvals.review', label: 'Approve & Reject', category: 'Governance', description: 'Authorize or reject pending financial items and commitments.' },
+  { key: 'approvals.request', label: 'Submit Approvals', category: 'Governance', description: 'Submit material, expense, purchase, quotation, and payment requests for review.' },
+  { key: 'approvals.review', label: 'Approve & Reject', category: 'Governance', description: 'Authorize or reject pending operational and financial requests.' },
 
   // Administration & Analytics
   { key: 'reports.view', label: 'Management Reports', category: 'Administration', description: 'Access business analytics, profitability, and receivables.' },
@@ -105,7 +105,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<UserRole, PermissionKey[]> = {
     'approvals.request'
   ],
   member: [
-    'projects.view', 'tasks.manage', 'documents.manage'
+    'projects.view', 'tasks.manage', 'documents.manage', 'approvals.request'
   ]
 };
 
@@ -179,7 +179,7 @@ const ROLE_PERMISSIONS: Record<UserRole, {
   designer: {
     accessibleFeatures: [
       'projects', 'clients', 'leads', 'tasks', 'documents', 'boq',
-      'materials', 'dpr', 'photos', 'vendors', 'purchases', 'team', 'settings'
+      'materials', 'dpr', 'photos', 'vendors', 'approvals', 'team', 'settings'
     ],
     canViewFinancials: false,
     canManageProcurement: true,
@@ -189,7 +189,7 @@ const ROLE_PERMISSIONS: Record<UserRole, {
   supervisor: {
     accessibleFeatures: [
       'projects', 'tasks', 'documents', 'materials', 'dpr', 'photos',
-      'purchases', 'team', 'settings'
+      'approvals', 'team', 'settings'
     ],
     canViewFinancials: false,
     canManageProcurement: false,
@@ -198,7 +198,7 @@ const ROLE_PERMISSIONS: Record<UserRole, {
   },
   member: {
     accessibleFeatures: [
-      'projects', 'tasks', 'documents', 'dpr', 'photos', 'team', 'settings'
+      'projects', 'tasks', 'documents', 'dpr', 'photos', 'approvals', 'team', 'settings'
     ],
     canViewFinancials: false,
     canManageProcurement: false,

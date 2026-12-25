@@ -137,7 +137,7 @@ export const PaymentsPage: React.FC = () => {
 
           <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-3 flex flex-col justify-between">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-[#64748B]">Received</span>
+              <span className="text-[11px] font-semibold text-[#64748B]">Incoming (Received)</span>
               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                 {metrics.paidCount}
@@ -150,7 +150,7 @@ export const PaymentsPage: React.FC = () => {
 
           <div className="rounded-xl border border-[#E5E7EB] bg-[#F8FAFC] p-3 flex flex-col justify-between">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold text-[#64748B]">Pending</span>
+              <span className="text-[11px] font-semibold text-[#64748B]">Expected Incoming</span>
               <span className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-700 bg-blue-50 px-1.5 py-0.5 rounded">
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
                 {metrics.pendingCount}

@@ -30,8 +30,10 @@ import {
   Users,
   HardHat,
   HelpCircle,
-  Briefcase
+  Briefcase,
+  Crown
 } from 'lucide-react';
+import { SUBSCRIPTION_PLANS, SETUP_COST_INR } from '../services/razorpayService';
 
 interface LandingPageProps {
   onStartTrial: () => void;
@@ -129,8 +131,23 @@ const REVIEWS_DATA: Review[] = [
 ];
 
 export const LandingPage: React.FC<LandingPageProps> = ({
-  onStartTrial
+  onStartTrial,
+  onExploreDemo
 }) => {
+  const [demoLoading, setDemoLoading] = useState(false);
+
+  const handleLaunchDemo = async () => {
+    if (!onExploreDemo) {
+      onStartTrial();
+      return;
+    }
+    setDemoLoading(true);
+    try {
+      await Promise.resolve(onExploreDemo());
+    } finally {
+      setDemoLoading(false);
+    }
+  };
   // App screen tab selector
   const [activeTab, setActiveTab] = useState<'overview' | 'projects' | 'navigation'>('overview');
 
@@ -186,6 +203,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </a>
             <a href="#app-preview" className="hover:text-[#1D4ED8] transition-colors">
               App Preview
+            </a>
+            <a href="#pricing" className="hover:text-[#1D4ED8] transition-colors">
+              Pricing
             </a>
             <a href="#reviews" className="hover:text-[#1D4ED8] transition-colors flex items-center gap-1.5">
               <span>Designer Stories</span>
@@ -304,6 +324,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               >
                 <span>Request 7-Day Free Trial</span>
                 <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
+              </button>
+              <button
+                onClick={handleLaunchDemo}
+                disabled={demoLoading}
+                className="w-full sm:w-auto px-7 py-4 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 font-bold text-sm border border-amber-300 shadow-xs transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+              >
+                <Sparkles className="w-4 h-4 text-amber-600" />
+                <span>{demoLoading ? 'Launching Demo...' : 'Explore Live Demo'}</span>
               </button>
               <a
                 href="#how-it-works"
@@ -955,6 +983,111 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
           </div>
 
+        </div>
+      </section>
+
+      {/* ── 7.5 Transparent SaaS Subscription Pricing ── */}
+      <section id="pricing" className="py-16 sm:py-24 px-4 sm:px-8 max-w-6xl mx-auto space-y-10">
+        <div className="text-center space-y-3 max-w-2xl mx-auto">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 border border-blue-200 text-[#1D4ED8] text-xs font-bold">
+            <Crown className="w-3.5 h-3.5" />
+            <span>Transparent Studio Licensing</span>
+          </div>
+          <h2 className="text-3xl sm:text-4xl font-editorial font-bold text-[#0F172A]">
+            Plans Built For Every Stage Of Growth
+          </h2>
+          <p className="text-sm text-slate-600">
+            Start with a 7-day trial, then choose a license tier matching your active projects and studio team size.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+          {SUBSCRIPTION_PLANS.map((plan) => (
+            <div
+              key={plan.id}
+              className={`rounded-3xl p-6 sm:p-8 flex flex-col justify-between transition-all ${
+                plan.isPopular
+                  ? 'bg-white border-2 border-[#1D4ED8] shadow-2xl relative'
+                  : 'bg-white border border-slate-200 shadow-lg hover:border-blue-300'
+              }`}
+            >
+              {plan.isPopular && (
+                <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 bg-amber-400 text-amber-950 text-[10px] font-black uppercase tracking-widest px-4 py-1 rounded-full shadow-sm border border-amber-300">
+                  ★ Most Popular
+                </div>
+              )}
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-4">
+                  <span className={`px-3 py-1 rounded-lg text-xs font-black uppercase tracking-wider ${
+                    plan.isPopular ? 'bg-[#1D4ED8] text-white' : 'bg-slate-100 text-slate-800'
+                  }`}>
+                    {plan.name}
+                  </span>
+                  <span className="text-[11px] font-bold text-[#1D4ED8] bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-200">
+                    {plan.projectsLimit}
+                  </span>
+                </div>
+
+                <div className="pb-4 border-b border-slate-100">
+                  <div className="flex items-baseline gap-1">
+                    <span className="text-4xl font-extrabold text-slate-950 font-display">
+                      ₹{plan.priceINR.toLocaleString('en-IN')}
+                    </span>
+                    <span className="text-xs font-semibold text-slate-500">/ month</span>
+                  </div>
+                </div>
+
+                <ul className="py-5 space-y-2.5 text-xs text-slate-700">
+                  {plan.features.map((feat, i) => (
+                    <li key={i} className="flex items-start gap-2.5">
+                      <Check className="w-4 h-4 text-[#1D4ED8] shrink-0 mt-0.5" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+
+              <button
+                type="button"
+                onClick={onStartTrial}
+                className={`w-full py-3 px-4 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                  plan.isPopular
+                    ? 'bg-[#1D4ED8] hover:bg-blue-700 text-white shadow-md'
+                    : 'bg-slate-900 hover:bg-slate-800 text-white'
+                }`}
+              >
+                <span>Start 7-Day Free Trial</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+
+        <div className="p-5 rounded-2xl bg-white border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#1D4ED8] flex items-center justify-center shrink-0">
+              <Building2 className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-sm text-slate-900">One-Time Onboarding &amp; Setup</span>
+                <span className="text-xs font-extrabold text-[#1D4ED8] bg-blue-50 px-2.5 py-0.5 rounded-lg border border-blue-200">
+                  ₹{SETUP_COST_INR.toLocaleString('en-IN')}
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Includes custom room-wise BOQ migration, team onboarding, and workflow configuration.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleLaunchDemo}
+            disabled={demoLoading}
+            className="px-4 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold shrink-0 cursor-pointer"
+          >
+            {demoLoading ? 'Launching...' : 'Try Live Demo Studio'}
+          </button>
         </div>
       </section>
 

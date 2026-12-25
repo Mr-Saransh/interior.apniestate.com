@@ -6,7 +6,8 @@ import React, { useState, useEffect } from 'react';
 import { Modal } from '../common/Modal';
 import { useApp } from '../../context/AppContext';
 import { Material, Room } from '../../types';
-import { ArrowDownLeft, ArrowUpRight, Calendar, FileText, AlertTriangle, Layers } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Calendar, FileText, AlertTriangle, Layers, IndianRupee } from 'lucide-react';
+import { formatINR } from '../../utils/formatters';
 
 interface MaterialTransactionModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export const MaterialTransactionModal: React.FC<MaterialTransactionModalProps> =
 
   const [transactionType, setTransactionType] = useState<'in' | 'out'>(defaultType);
   const [quantity, setQuantity] = useState('');
+  const [unitPrice, setUnitPrice] = useState('');
   const [transactionDate, setTransactionDate] = useState(new Date().toISOString().split('T')[0]);
   const [roomId, setRoomId] = useState('');
   const [notes, setNotes] = useState('');
@@ -38,6 +40,8 @@ export const MaterialTransactionModal: React.FC<MaterialTransactionModalProps> =
   useEffect(() => {
     setTransactionType(defaultType);
     setQuantity('');
+    const fallbackPrice = material ? (material.actual_rate ?? material.estimated_rate ?? '') : '';
+    setUnitPrice(fallbackPrice !== '' ? String(fallbackPrice) : '');
     setTransactionDate(new Date().toISOString().split('T')[0]);
     setRoomId(material?.room_id || '');
     setNotes('');
@@ -47,6 +51,7 @@ export const MaterialTransactionModal: React.FC<MaterialTransactionModalProps> =
   if (!material) return null;
 
   const numQuantity = Number(quantity) || 0;
+  const parsedUnitPrice = unitPrice.trim() !== '' ? Number(unitPrice) : undefined;
   const isInvalidOut = transactionType === 'out' && numQuantity > availableStock;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -55,6 +60,11 @@ export const MaterialTransactionModal: React.FC<MaterialTransactionModalProps> =
 
     if (numQuantity <= 0) {
       setErrorMessage('Quantity must be greater than zero.');
+      return;
+    }
+
+    if (parsedUnitPrice !== undefined && parsedUnitPrice < 0) {
+      setErrorMessage('Unit price cannot be negative.');
       return;
     }
 
@@ -71,6 +81,7 @@ export const MaterialTransactionModal: React.FC<MaterialTransactionModalProps> =
         room_id: roomId || undefined,
         transaction_type: transactionType,
         quantity: numQuantity,
+        unit_price: parsedUnitPrice,
         transaction_date: transactionDate,
         notes: notes.trim() || undefined
       });
@@ -144,8 +155,8 @@ export const MaterialTransactionModal: React.FC<MaterialTransactionModalProps> =
           </div>
         </div>
 
-        {/* Quantity & Date */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* Quantity, Unit Price & Date */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
               Quantity ({material.unit}) *
@@ -173,6 +184,24 @@ export const MaterialTransactionModal: React.FC<MaterialTransactionModalProps> =
 
           <div>
             <label className="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
+              Rate (₹/{material.unit})
+            </label>
+            <div className="relative">
+              <IndianRupee className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={unitPrice}
+                onChange={(e) => setUnitPrice(e.target.value)}
+                placeholder="0"
+                className="w-full bg-slate-900 border border-slate-700/80 rounded-xl pl-8 pr-3 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-amber-500/80"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-400 mb-1.5 uppercase tracking-wider">
               Date *
             </label>
             <div className="relative">
@@ -187,6 +216,15 @@ export const MaterialTransactionModal: React.FC<MaterialTransactionModalProps> =
             </div>
           </div>
         </div>
+
+        {numQuantity > 0 && parsedUnitPrice !== undefined && parsedUnitPrice > 0 && (
+          <div className="px-3.5 py-2 rounded-xl bg-slate-900/90 border border-slate-800 flex items-center justify-between text-xs text-slate-300">
+            <span>Transaction Cost Snapshot (Historical):</span>
+            <span className="font-bold text-amber-300 tabular-nums">
+              {formatINR(numQuantity * parsedUnitPrice)}
+            </span>
+          </div>
+        )}
 
         {/* Assigned Room */}
         <div>

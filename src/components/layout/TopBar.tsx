@@ -10,7 +10,6 @@ import {
   Menu,
   Plus,
   FolderKanban,
-  Calculator,
   Check,
   RefreshCw
 } from 'lucide-react';
@@ -30,7 +29,6 @@ export const TopBar: React.FC = () => {
     setCurrentPage,
     workspaceMode,
     setWorkspaceMode,
-    setIsGenericQuoteModalOpen,
     projects,
     selectedProjectId,
     openProjectDetail,
@@ -83,13 +81,11 @@ export const TopBar: React.FC = () => {
       case 'leads': return 'Leads';
       case 'quotations': return 'Quotations';
       case 'change-requests': return 'Change Requests';
-      case 'site-controls': return 'Site Bills';
       case 'client-portal': return 'Client Portal';
       case 'tasks': return 'Tasks';
       case 'documents': return 'Documents';
       case 'vendors': return 'Vendors';
       case 'payments': return 'Payments';
-      case 'purchases': return 'Orders';
       case 'expenses': return 'Expenses';
       case 'budget': return 'Budget';
       case 'reports': return 'Reports';
@@ -262,16 +258,6 @@ export const TopBar: React.FC = () => {
 
       {/* Right: Primary Action Button + Controls & Profile Switcher */}
       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-        {/* Quick Generic Estimator */}
-        <button
-          onClick={() => setIsGenericQuoteModalOpen(true)}
-          title="Open Instant Interior Quotation Estimator"
-          className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/20 text-xs font-semibold transition-colors cursor-pointer"
-        >
-          <Calculator className="w-3.5 h-3.5" />
-          <span>Quote Estimator</span>
-        </button>
-
         {/* Pinned Primary Action Button */}
         <button
           onClick={handleHeaderAction}

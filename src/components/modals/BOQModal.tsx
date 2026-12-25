@@ -50,10 +50,11 @@ export const BOQModal: React.FC<BOQModalProps> = ({
   defaultRoomId,
   itemToEdit
 }) => {
-  const { projects, addBOQItem, updateBOQItem } = useApp();
+  const { projects, materials, addBOQItem, updateBOQItem } = useApp();
 
   const currentProject = projects.find(p => p.id === projectId);
   const rooms: Room[] = currentProject?.rooms || [];
+  const projectMaterials = materials.filter(m => m.project_id === projectId);
 
   const [roomId, setRoomId] = useState<string>('');
   const [itemName, setItemName] = useState<string>('');
@@ -183,23 +184,53 @@ export const BOQModal: React.FC<BOQModalProps> = ({
           </div>
         )}
 
-        {/* Room Selection */}
-        <div>
-          <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
-            Room / Scope Area
-          </label>
-          <select
-            value={roomId}
-            onChange={(e) => setRoomId(e.target.value)}
-            className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:bg-white focus:border-brand-500 focus:outline-none"
-          >
-            <option value="">-- Project-Wide Scope (No Room) --</option>
-            {rooms.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name} ({r.room_type || 'Room'})
-              </option>
-            ))}
-          </select>
+        {/* Room Selection & Material Price Pull */}
+        <div className={`grid grid-cols-1 ${!itemToEdit && projectMaterials.length > 0 ? 'sm:grid-cols-2' : ''} gap-3`}>
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+              Room / Scope Area
+            </label>
+            <select
+              value={roomId}
+              onChange={(e) => setRoomId(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:bg-white focus:border-brand-500 focus:outline-none"
+            >
+              <option value="">-- Project-Wide Scope (No Room) --</option>
+              {rooms.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} ({r.room_type || 'Room'})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {!itemToEdit && projectMaterials.length > 0 && (
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">
+                Prefill Rate From Material Pricing
+              </label>
+              <select
+                defaultValue=""
+                onChange={(e) => {
+                  const chosen = projectMaterials.find(m => m.id === e.target.value);
+                  if (!chosen) return;
+                  const unitRate = chosen.actual_rate ?? chosen.estimated_rate ?? 0;
+                  setItemName(chosen.name);
+                  if (BOQ_UNITS.includes(chosen.unit)) setUnit(chosen.unit);
+                  setMaterialRate(String(unitRate));
+                  if (!sellingRate) setSellingRate(String(Math.round(unitRate * 1.15)));
+                }}
+                className="w-full px-3.5 py-2.5 bg-blue-50/70 border border-blue-200 rounded-xl text-sm font-semibold text-[#1D4ED8] focus:bg-white focus:border-[#1D4ED8] focus:outline-none"
+              >
+                <option value="">-- Select Material Catalog Rate --</option>
+                {projectMaterials.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({formatINR(m.actual_rate ?? m.estimated_rate ?? 0)}/{m.unit})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* Item Name & Category */}

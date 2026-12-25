@@ -13,7 +13,6 @@ import {
   TrendingUp, 
   IndianRupee, 
   Building2, 
-  ShoppingBag, 
   PieChart, 
   Layers, 
   AlertCircle, 
@@ -60,7 +59,6 @@ export const ReportsPage: React.FC = () => {
     projects, 
     expenses, 
     clientPayments, 
-    purchases, 
     vendors, 
     materials, 
     materialTransactions,
@@ -82,7 +80,7 @@ export const ReportsPage: React.FC = () => {
   const [selectedProjectId, setSelectedProjectId] = useState<string>('All');
   const [selectedBranchId, setSelectedBranchId] = useState<string>('All');
   const [activeTab, setActiveTab] = useState<
-    'profitability' | 'payments' | 'vendors' | 'procurement' | 'expenses' | 'inventory' | 'branches' | 'approvals' | 'progress'
+    'profitability' | 'payments' | 'vendors' | 'expenses' | 'inventory' | 'branches' | 'approvals' | 'progress'
   >('profitability');
 
   const [quotations, setQuotations] = useState<any[]>([]);
@@ -124,10 +122,6 @@ export const ReportsPage: React.FC = () => {
     return selectedProjectId === 'All' ? clientPayments : clientPayments.filter(p => p.project_id === selectedProjectId);
   }, [clientPayments, selectedProjectId]);
 
-  const filteredPurchases = useMemo(() => {
-    return selectedProjectId === 'All' ? purchases : purchases.filter(p => p.project_id === selectedProjectId);
-  }, [purchases, selectedProjectId]);
-
   const filteredMaterials = useMemo(() => {
     return selectedProjectId === 'All' ? materials : materials.filter(m => (m.project_id || (m as any).projectId) === selectedProjectId);
   }, [materials, selectedProjectId]);
@@ -161,29 +155,11 @@ export const ReportsPage: React.FC = () => {
       .sort((a, b) => b.amount - a.amount);
   }, [filteredExpenses]);
 
-  // 4. Procurement Status Breakdown
-  const procurementSummary = useMemo(() => {
-    const totalOrders = filteredPurchases.length;
-    const totalAmount = filteredPurchases.reduce((sum, p) => sum + (p.total_amount || 0), 0);
-    const receivedAmount = filteredPurchases
-      .filter(p => p.status === 'Received')
-      .reduce((sum, p) => sum + (p.total_amount || 0), 0);
-    const inTransitAmount = filteredPurchases
-      .filter(p => p.status === 'Ordered' || p.status === 'Partially Received')
-      .reduce((sum, p) => sum + (p.total_amount || 0), 0);
-    return {
-      totalOrders,
-      totalAmount,
-      receivedAmount,
-      inTransitAmount
-    };
-  }, [filteredPurchases]);
-
   const profitBarData = profitabilityList.slice(0, 6).map((item) => ({
     name: item.projectName.length > 14 ? `${item.projectName.slice(0, 13)}…` : item.projectName,
     Contract: item.contractValue,
-    Collected: item.revenueReceived,
-    Cost: item.actualCost,
+    Incoming: item.revenueReceived,
+    Outgoing: item.actualCost,
   }));
 
   const categoryDonutData = useMemo(() => {
@@ -340,10 +316,9 @@ export const ReportsPage: React.FC = () => {
             {/* Clean Architectural Pill Tabs */}
             <div className="flex items-center gap-1.5 overflow-x-auto pt-1 pb-1 border-t border-[#F1F5F9] no-scrollbar">
               {[
-                { id: 'profitability', label: 'Profit', icon: TrendingUp },
-                { id: 'payments', label: 'Collections', icon: IndianRupee },
-                { id: 'expenses', label: 'Expenses', icon: PieChart },
-                { id: 'procurement', label: 'Orders', icon: ShoppingBag },
+                { id: 'profitability', label: 'Cash Flow & Profit', icon: TrendingUp },
+                { id: 'payments', label: 'Incoming', icon: IndianRupee },
+                { id: 'expenses', label: 'Outgoing', icon: PieChart },
                 { id: 'vendors', label: 'Vendors', icon: Building2 },
                 { id: 'inventory', label: 'Stock', icon: Package },
                 { id: 'progress', label: 'Progress', icon: FolderKanban },
@@ -398,7 +373,7 @@ export const ReportsPage: React.FC = () => {
               {[
                 { id: 'funnel', label: 'Sales Funnel & Conversion', icon: TrendingUp },
                 { id: 'sources', label: 'Lead Acquisition Channels', icon: PieChart },
-                { id: 'proposals', label: 'Quotations & Proposals', icon: ShoppingBag },
+                { id: 'proposals', label: 'Quotations & Proposals', icon: FileCheck2 },
                 { id: 'pipeline', label: 'Active Pipeline & Velocity', icon: Layers }
               ].map((tab) => {
                 const Icon = tab.icon;
@@ -455,7 +430,7 @@ export const ReportsPage: React.FC = () => {
 
             <div className="bg-white p-3.5 rounded-2xl border border-[#E5E7EB] flex flex-col justify-between">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-[#64748B]">Revenue Collected</span>
+                <span className="text-[11px] font-semibold text-[#64748B]">Incoming (Received)</span>
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
               </div>
               <span className="text-lg sm:text-xl font-bold text-[#1D4ED8] tabular-nums mt-1 block">
@@ -465,7 +440,7 @@ export const ReportsPage: React.FC = () => {
 
             <div className="bg-white p-3.5 rounded-2xl border border-[#E5E7EB] flex flex-col justify-between">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold text-[#64748B]">Cash Net</span>
+                <span className="text-[11px] font-semibold text-[#64748B]">Net Cash Flow</span>
                 <span className={`w-1.5 h-1.5 rounded-full ${totalRealizedCash >= 0 ? 'bg-emerald-500' : 'bg-rose-500'}`} />
               </div>
               <span className={`text-lg sm:text-xl font-bold tabular-nums mt-1 block ${
@@ -480,7 +455,7 @@ export const ReportsPage: React.FC = () => {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             <div className="lg:col-span-7 bg-white rounded-2xl border border-[#E5E7EB] p-4 sm:p-5">
               <div className="mb-3">
-                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#111827]">Contract vs. Collected vs. Cost</h3>
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-[#111827]">Contract vs. Incoming vs. Outgoing</h3>
               </div>
               {profitBarData.length === 0 ? (
                 <div className="h-56 flex items-center justify-center text-xs text-[#64748B]">No project data to chart.</div>
@@ -501,8 +476,8 @@ export const ReportsPage: React.FC = () => {
                         contentStyle={{ borderRadius: 12, borderColor: '#E5E7EB', fontSize: 12 }}
                       />
                       <Bar dataKey="Contract" fill="#CBD5E1" radius={[4, 4, 0, 0]} maxBarSize={20} />
-                      <Bar dataKey="Collected" fill="#059669" radius={[4, 4, 0, 0]} maxBarSize={20} />
-                      <Bar dataKey="Cost" fill="#1D4ED8" radius={[4, 4, 0, 0]} maxBarSize={20} />
+                      <Bar dataKey="Incoming" fill="#059669" radius={[4, 4, 0, 0]} maxBarSize={20} />
+                      <Bar dataKey="Outgoing" fill="#1D4ED8" radius={[4, 4, 0, 0]} maxBarSize={20} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -580,11 +555,11 @@ export const ReportsPage: React.FC = () => {
                     <tr className="bg-slate-50 text-slate-500 font-bold uppercase tracking-wider text-[10px] border-b border-slate-200/80">
                       <th className="py-3 px-4">Project Name</th>
                       <th className="py-3 px-4 text-right">Contract Value</th>
-                      <th className="py-3 px-4 text-right">Collected</th>
-                      <th className="py-3 px-4 text-right">Actual Cost</th>
+                      <th className="py-3 px-4 text-right">Incoming</th>
+                      <th className="py-3 px-4 text-right">Outgoing</th>
                       <th className="py-3 px-4 text-right">Gross Profit</th>
                       <th className="py-3 px-4 text-right">Margin %</th>
-                      <th className="py-3 px-4 text-right">Cash Net</th>
+                      <th className="py-3 px-4 text-right">Net Cash Flow</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 font-medium text-slate-700">
@@ -636,11 +611,11 @@ export const ReportsPage: React.FC = () => {
               <span className="text-lg sm:text-2xl font-black text-slate-900 font-display block">{formatINR(paymentMetrics.totalScheduled)}</span>
             </div>
             <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E5E7EB]">
-              <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 block mb-1">Collected</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-emerald-800 block mb-1">Incoming</span>
               <span className="text-lg sm:text-2xl font-black text-emerald-700 font-display block">{formatINR(paymentMetrics.totalReceived)}</span>
             </div>
             <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E5E7EB]">
-              <span className="text-xs font-bold uppercase tracking-wider text-indigo-800 block mb-1">Pending</span>
+              <span className="text-xs font-bold uppercase tracking-wider text-indigo-800 block mb-1">Expected Incoming</span>
               <span className="text-lg sm:text-2xl font-black text-indigo-900 font-display block">{formatINR(paymentMetrics.scheduleOutstanding)}</span>
             </div>
             <div className="bg-white p-4 sm:p-5 rounded-2xl border border-[#E5E7EB]">
@@ -696,26 +671,7 @@ export const ReportsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 4: PROCUREMENT STATUS */}
-      {activeTab === 'procurement' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="bg-white p-3.5 rounded-2xl border border-[#E5E7EB] flex flex-col justify-between">
-              <span className="text-[11px] font-semibold text-slate-500">Orders</span>
-              <span className="text-xl font-bold text-slate-900 font-display mt-1 block">{procurementSummary.totalOrders}</span>
-              <span className="text-[11px] font-medium text-slate-600 mt-1">{formatINR(procurementSummary.totalAmount)}</span>
-            </div>
-            <div className="bg-white p-3.5 rounded-2xl border border-[#E5E7EB] flex flex-col justify-between">
-              <span className="text-[11px] font-semibold text-emerald-800">Delivered</span>
-              <span className="text-xl font-bold text-emerald-700 font-display mt-1 block">{formatINR(procurementSummary.receivedAmount)}</span>
-            </div>
-            <div className="bg-white p-3.5 rounded-2xl border border-[#E5E7EB] flex flex-col justify-between">
-              <span className="text-[11px] font-semibold text-indigo-800">In Transit</span>
-              <span className="text-xl font-bold text-indigo-900 font-display mt-1 block">{formatINR(procurementSummary.inTransitAmount)}</span>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* TAB 4 REMOVED: Purchase Order summaries folded into Project Finance & Stock */}
 
       {/* TAB 5: VENDOR DISBURSEMENTS */}
       {activeTab === 'vendors' && (
@@ -1279,14 +1235,14 @@ export const ReportsPage: React.FC = () => {
                     onClick={() => setCurrentPage('quotations')}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-all shadow-xs cursor-pointer self-start sm:self-auto"
                   >
-                    <ShoppingBag className="w-3.5 h-3.5" />
+                    <FileCheck2 className="w-3.5 h-3.5" />
                     <span>Open Quotations Studio</span>
                   </button>
                 </div>
 
                 {quotations.length === 0 ? (
                   <EmptyState
-                    icon={ShoppingBag}
+                    icon={FileCheck2}
                     title="No quotations created yet"
                     description="Build detailed client quotations and send them for instant client e-approval."
                     actionLabel="Create Quotation"

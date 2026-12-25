@@ -7,6 +7,7 @@ import { supabase, isSupabaseConfigured, isValidUuid } from '../lib/supabase';
 import { ApprovalRequest, ApprovalEntityType, ApprovalStatus } from '../types';
 
 export interface CreateApprovalInput {
+  project_id?: string;
   entity_type: ApprovalEntityType;
   entity_id: string;
   requested_by: string;
@@ -27,6 +28,7 @@ export const approvalService = {
       .from('approval_requests')
       .select(`
         *,
+        projects(name),
         requester:requested_by(full_name),
         assignee:assigned_to(full_name),
         reviewer:reviewed_by(full_name)
@@ -46,6 +48,8 @@ export const approvalService = {
     return (data || []).map((r: any) => ({
       id: r.id,
       organization_id: r.organization_id,
+      project_id: r.project_id || undefined,
+      projectName: r.projects?.name || undefined,
       entity_type: r.entity_type as ApprovalEntityType,
       entity_id: r.entity_id,
       requested_by: r.requested_by,
@@ -76,6 +80,7 @@ export const approvalService = {
       .from('approval_requests')
       .insert({
         organization_id: organizationId,
+        project_id: input.project_id || null,
         entity_type: input.entity_type,
         entity_id: input.entity_id,
         requested_by: input.requested_by,
@@ -87,6 +92,7 @@ export const approvalService = {
       })
       .select(`
         *,
+        projects(name),
         requester:requested_by(full_name),
         assignee:assigned_to(full_name)
       `)
@@ -97,6 +103,8 @@ export const approvalService = {
     return {
       id: data.id,
       organization_id: data.organization_id,
+      project_id: data.project_id || input.project_id,
+      projectName: data.projects?.name || undefined,
       entity_type: data.entity_type as ApprovalEntityType,
       entity_id: data.entity_id,
       requested_by: data.requested_by,
@@ -123,7 +131,8 @@ export const approvalService = {
   async reviewApprovalRequest(
     requestId: string,
     decision: 'approved' | 'rejected',
-    notes?: string
+    notes?: string,
+    reviewerId?: string
   ): Promise<void> {
     if (!isSupabaseConfigured) throw new Error('Supabase is not configured.');
 
@@ -142,12 +151,13 @@ export const approvalService = {
     }
 
     // 2. Fallback direct update (guarded by database RLS & trigger)
+    const fallbackUserId = reviewerId || (await supabase.auth.getUser()).data.user?.id || null;
     const { error: updateError } = await supabase
       .from('approval_requests')
       .update({
         status: decision,
         reviewed_at: new Date().toISOString(),
-        reviewed_by: (await supabase.auth.getUser()).data.user?.id || null,
+        reviewed_by: fallbackUserId,
         review_notes: notes?.trim() || null,
         updated_at: new Date().toISOString()
       })

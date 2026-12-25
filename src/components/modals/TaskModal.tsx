@@ -22,6 +22,7 @@ interface TaskModalProps {
   isOpen: boolean;
   onClose: () => void;
   defaultProjectId?: string;
+  defaultDate?: string;
   taskToEdit?: Task | null;
 }
 
@@ -32,6 +33,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   isOpen,
   onClose,
   defaultProjectId,
+  defaultDate,
   taskToEdit
 }) => {
   const { addTask, updateTask, projects, teamMembers } = useApp();
@@ -43,6 +45,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [assignedTo, setAssignedTo] = useState('');
+  const [selectedDate, setSelectedDate] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('Medium');
   const [status, setStatus] = useState<TaskStatus>('To Do');
@@ -55,20 +58,26 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setTitle(taskToEdit.title || '');
       setDescription(taskToEdit.description || '');
       setAssignedTo(taskToEdit.assigned_to || '');
-      setDueDate(taskToEdit.due_date || taskToEdit.dueDate || '');
+      const baseScheduled = taskToEdit.scheduled_date || taskToEdit.scheduledDate || taskToEdit.due_date || taskToEdit.dueDate || '';
+      setSelectedDate(baseScheduled);
+      setDueDate(taskToEdit.due_date || taskToEdit.dueDate || baseScheduled);
       setPriority(taskToEdit.priority || 'Medium');
       setStatus(taskToEdit.status || 'To Do');
     } else {
+      const todayIso = new Date().toISOString().split('T')[0];
+      const fallbackDue = new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0];
+      const initialSelected = defaultDate || todayIso;
       setProjectId(defaultProjectId || (projects[0]?.id || ''));
       setTitle('');
       setDescription('');
       setAssignedTo('');
-      setDueDate(new Date(Date.now() + 3 * 86400000).toISOString().split('T')[0]);
+      setSelectedDate(initialSelected);
+      setDueDate(defaultDate || fallbackDue);
       setPriority('Medium');
       setStatus('To Do');
     }
     setErrorMessage(null);
-  }, [taskToEdit, defaultProjectId, projects, isOpen]);
+  }, [taskToEdit, defaultProjectId, defaultDate, projects, isOpen]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,6 +92,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     try {
       const assignedMember = teamMembers.find(m => m.id === assignedTo);
       const selectedProj = projects.find(p => p.id === projectId);
+      const finalScheduled = selectedDate || dueDate || undefined;
+      const finalDue = dueDate || selectedDate || undefined;
 
       if (isEdit && taskToEdit) {
         await updateTask(taskToEdit.id, {
@@ -90,7 +101,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           title: title.trim(),
           description: description.trim() || undefined,
           assigned_to: assignedTo || undefined,
-          due_date: dueDate || undefined,
+          scheduled_date: finalScheduled,
+          scheduledDate: finalScheduled,
+          due_date: finalDue,
+          dueDate: finalDue,
           priority,
           status
         });
@@ -104,8 +118,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           description: description.trim() || undefined,
           assigned_to: assignedTo || undefined,
           assigned_staff_name: assignedMember?.full_name,
-          due_date: dueDate || undefined,
-          dueDate: dueDate || undefined,
+          scheduled_date: finalScheduled,
+          scheduledDate: finalScheduled,
+          due_date: finalDue,
+          dueDate: finalDue,
           priority,
           status
         });
@@ -193,7 +209,22 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             </div>
           </div>
 
-          {/* Due Date */}
+          {/* Selected Date & Due Date */}
+          <div>
+            <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
+              Selected / Scheduled Date
+            </label>
+            <div className="relative">
+              <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="date"
+                value={selectedDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
+                className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
+              />
+            </div>
+          </div>
+
           <div>
             <label className="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">
               Due Date

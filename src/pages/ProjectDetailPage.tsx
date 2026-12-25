@@ -192,7 +192,7 @@ export const ProjectDetailPage: React.FC = () => {
   const { isDemoMode, profile, organization } = useAuth();
 
   const [activeTab, setActiveTab] = useState<PrimaryProjectTab>('Overview');
-  const [financeSubTab, setFinanceSubTab] = useState<'obligations' | 'transactions' | 'expenses' | 'budget'>('obligations');
+  const [financeSubTab, setFinanceSubTab] = useState<'obligations' | 'transactions' | 'expenses' | 'bills' | 'budget'>('obligations');
   const [milestoneSubTab, setMilestoneSubTab] = useState<'calendar' | 'timeline' | 'tasks'>('calendar');
   const [plansSubTab, setPlansSubTab] = useState<'blueprints' | 'rooms' | 'client_requests'>('blueprints');
 
@@ -903,7 +903,7 @@ export const ProjectDetailPage: React.FC = () => {
                 className={`min-h-12 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${isActive
                   ? 'bg-brand-600 text-white shadow-sm ring-2 ring-brand-500/30'
                   : 'text-slate-600 hover:bg-slate-100/70 hover:text-slate-900'
-                }`}
+                  }`}
               >
                 <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-400'}`} />
                 <span>{tab.label}</span>
@@ -1085,15 +1085,13 @@ export const ProjectDetailPage: React.FC = () => {
               <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col justify-between shadow-xs">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Balance Remaining</span>
-                  <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${
-                    projectMetrics.isOverBudget ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
-                  }`}>
+                  <span className={`text-[10px] font-black px-2 py-0.5 rounded-full ${projectMetrics.isOverBudget ? 'bg-rose-100 text-rose-800' : 'bg-emerald-100 text-emerald-800'
+                    }`}>
                     {profitability.grossMarginPercentage.toFixed(0)}% margin
                   </span>
                 </div>
-                <div className={`text-xl font-extrabold font-display tabular-nums mt-2 ${
-                  projectMetrics.isOverBudget ? 'text-rose-600' : 'text-emerald-600'
-                }`}>
+                <div className={`text-xl font-extrabold font-display tabular-nums mt-2 ${projectMetrics.isOverBudget ? 'text-rose-600' : 'text-emerald-600'
+                  }`}>
                   {formatINR(projectMetrics.remaining)}
                 </div>
                 <span className="text-[11px] text-slate-400 mt-1 block">
@@ -1153,15 +1151,14 @@ export const ProjectDetailPage: React.FC = () => {
                       return (
                         <div
                           key={ms.id}
-                          className={`p-3.5 rounded-xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                            isDone
-                              ? 'bg-emerald-50/30 border-emerald-200/70'
-                              : isDelay
+                          className={`p-3.5 rounded-xl border transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${isDone
+                            ? 'bg-emerald-50/30 border-emerald-200/70'
+                            : isDelay
                               ? 'bg-rose-50/30 border-rose-200/70'
                               : isActive
-                              ? 'bg-blue-50/30 border-blue-200/70 ring-1 ring-blue-300'
-                              : 'bg-slate-50/60 border-slate-200'
-                          }`}
+                                ? 'bg-blue-50/30 border-blue-200/70 ring-1 ring-blue-300'
+                                : 'bg-slate-50/60 border-slate-200'
+                            }`}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <span className="w-6 h-6 rounded-lg bg-slate-900 text-white font-extrabold text-[11px] flex items-center justify-center shrink-0">
@@ -1173,15 +1170,14 @@ export const ProjectDetailPage: React.FC = () => {
                                   {ms.title}
                                 </span>
                                 <span
-                                  className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${
-                                    isDone
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : isDelay
+                                  className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-full ${isDone
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : isDelay
                                       ? 'bg-rose-100 text-rose-800'
                                       : isActive
-                                      ? 'bg-blue-100 text-blue-800'
-                                      : 'bg-slate-100 text-slate-700'
-                                  }`}
+                                        ? 'bg-blue-100 text-blue-800'
+                                        : 'bg-slate-100 text-slate-700'
+                                    }`}
                                 >
                                   {ms.status.replace('_', ' ')}
                                 </span>
@@ -1235,21 +1231,21 @@ export const ProjectDetailPage: React.FC = () => {
                   </div>
 
                   <div className="p-3 rounded-xl bg-emerald-50/50 border border-emerald-200/70 flex items-center justify-between">
-                    <span className="text-xs font-medium text-emerald-800">Collected from Client</span>
+                    <span className="text-xs font-medium text-emerald-800">Incoming (Received)</span>
                     <span className="text-xs font-extrabold text-emerald-700 tabular-nums">
                       {formatINR(profitability.revenueReceived)}
                     </span>
                   </div>
 
                   <div className="p-3 rounded-xl bg-amber-50/50 border border-amber-200/70 flex items-center justify-between">
-                    <span className="text-xs font-medium text-amber-800">Paid to Vendors &amp; Site</span>
+                    <span className="text-xs font-medium text-amber-800">Outgoing (Site &amp; Material)</span>
                     <span className="text-xs font-extrabold text-amber-700 tabular-nums">
                       {formatINR(profitability.actualCost)}
                     </span>
                   </div>
 
                   <div className="p-3 rounded-xl bg-blue-50/50 border border-blue-200/70 flex items-center justify-between">
-                    <span className="text-xs font-bold text-blue-900">Net Realized Margin</span>
+                    <span className="text-xs font-bold text-blue-900">Net Cash Flow</span>
                     <span className="text-xs font-extrabold text-blue-800 tabular-nums">
                       {formatINR(profitability.revenueReceived - profitability.actualCost)} ({profitability.grossMarginPercentage.toFixed(0)}%)
                     </span>
@@ -1575,6 +1571,12 @@ export const ProjectDetailPage: React.FC = () => {
                         <div>
                           <div className="font-bold text-slate-900">
                             {tx.transaction_type === 'in' ? '+' : '-'}{tx.quantity} {historyMaterial.unit}
+                            {tx.unit_price !== undefined && tx.unit_price > 0 && (
+                              <span className="ml-2 text-[11px] font-semibold text-blue-700">
+                                @ {formatINR(tx.unit_price)}/{historyMaterial.unit}
+                                {tx.total_cost ? ` (${formatINR(tx.total_cost)})` : ''}
+                              </span>
+                            )}
                           </div>
                           {tx.notes && <div className="text-[11px] text-slate-500">{tx.notes}</div>}
                         </div>

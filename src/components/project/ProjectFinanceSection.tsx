@@ -3,23 +3,22 @@
 // Complete lifecycle: Staged Obligations, Partial Payments, Transaction Ledger & Expenses
 // ==============================================================================
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   IndianRupee,
   Plus,
   Calendar,
   CreditCard,
   Receipt,
-  AlertCircle,
   CheckCircle2,
   Clock,
   Trash2,
   Edit2,
-  DollarSign,
   TrendingUp,
-  FileText,
   Search,
-  Filter,
+  ClipboardCheck,
+  ShieldCheck,
+  ShoppingBag,
   ArrowDownLeft,
   ArrowUpRight
 } from 'lucide-react';
@@ -29,12 +28,30 @@ import {
   PaymentTransaction,
   Expense,
   Room,
-  ProjectProfitabilitySummary
+  ProjectProfitabilitySummary,
+  ContractorBill,
+  ContractorBillStatus
 } from '../../types';
 import { formatINR, formatDate } from '../../utils/formatters';
 import { EmptyState } from '../common/EmptyState';
 import { ProgressBar } from '../common/ProgressBar';
-import { Badge } from '../common/Badge';
+import { useApp } from '../../context/AppContext';
+import { useAuth } from '../../context/AuthContext';
+import { contractorBillService } from '../../services/contractorBillService';
+import { canUseFeature } from '../../lib/entitlements';
+import { materialService } from '../../services/materialService';
+
+const BILL_STORAGE_KEY = 'apni_estate_demo_contractor_bills';
+
+function loadDemoBills(projectId: string): ContractorBill[] {
+  try {
+    const raw = localStorage.getItem(BILL_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((b: ContractorBill) => b.project_id === projectId) : [];
+  } catch {
+    return [];
+  }
+}
 
 interface ProjectFinanceSectionProps {
   project: Project;
@@ -43,8 +60,8 @@ interface ProjectFinanceSectionProps {
   projectPaymentTransactions: PaymentTransaction[];
   projectExpenses: Expense[];
   rooms: Room[];
-  activeSubTab: 'obligations' | 'transactions' | 'expenses' | 'budget';
-  onSubTabChange: (tab: 'obligations' | 'transactions' | 'expenses' | 'budget') => void;
+  activeSubTab: 'obligations' | 'transactions' | 'expenses' | 'bills' | 'budget';
+  onSubTabChange: (tab: 'obligations' | 'transactions' | 'expenses' | 'bills' | 'budget') => void;
   onOpenRecordPayment: (obligationId?: string) => void;
   onOpenAddMilestone: () => void;
   onEditPayment: (payment: ClientPayment) => void;
@@ -61,7 +78,6 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
   projectPayments,
   projectPaymentTransactions,
   projectExpenses,
-  rooms,
   activeSubTab,
   onSubTabChange,
   onOpenRecordPayment,
@@ -73,19 +89,227 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
   onEditExpense,
   onDeleteExpense
 }) => {
+  const { vendors, boqItems, purchases, materials, materialTransactions } = useApp();
+  const { organization, profile, currentUser, isDemoMode } = useAuth();
   const [expenseSearch, setExpenseSearch] = useState('');
   const [expenseCategoryFilter, setExpenseCategoryFilter] = useState('All');
 
+  // Contractor BOQ Bills & Historical Orders (consolidated from removed standalone pages)
+  const [bills, setBills] = useState<ContractorBill[]>([]);
+  const [billsLoading, setBillsLoading] = useState(!isDemoMode);
+  const [billWorking, setBillWorking] = useState(false);
+  const [billError, setBillError] = useState('');
+  const [billNotice, setBillNotice] = useState('');
+  const [billVendorId, setBillVendorId] = useState(vendors[0]?.id || '');
+  const [billBoqId, setBillBoqId] = useState('');
+  const [billInvoiceNo, setBillInvoiceNo] = useState('');
+  const [billInvoiceDate, setBillInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [billQty, setBillQty] = useState('1');
+  const [billRate, setBillRate] = useState('');
+  const [billReviewNotes, setBillReviewNotes] = useState<Record<string, string>>({});
+
+  const role = profile?.role || currentUser?.role || 'owner';
+  const isBillReviewer = ['owner', 'admin', 'supervisor'].includes(role);
+  const canMarkBillPaid = ['owner', 'admin'].includes(role);
+  const hasProControls = canUseFeature(organization, 'vendors', { isDemoMode });
+
+  useEffect(() => {
+    let active = true;
+    if (isDemoMode) {
+      setBills(loadDemoBills(project.id));
+      setBillsLoading(false);
+      return () => { active = false; };
+    }
+    if (!organization?.id || !hasProControls) {
+      setBills([]);
+      setBillsLoading(false);
+      return () => { active = false; };
+    }
+    setBillsLoading(true);
+    contractorBillService.getBills(organization.id)
+      .then((rows) => {
+        if (active) setBills(rows.filter((b) => b.project_id === project.id));
+      })
+      .catch(() => {
+        if (active) setBills([]);
+      })
+      .finally(() => {
+        if (active) setBillsLoading(false);
+      });
+    return () => { active = false; };
+  }, [project.id, organization?.id, isDemoMode, hasProControls]);
+
+  const approvedProjectBOQ = boqItems.filter((item) => item.project_id === project.id && Boolean(item.approved_at));
+  const selectedBillBOQ = approvedProjectBOQ.find((item) => item.id === billBoqId);
+  const billBaselineRate = selectedBillBOQ
+    ? (selectedBillBOQ.material_rate !== undefined || selectedBillBOQ.labour_rate !== undefined
+      ? (Number(selectedBillBOQ.material_rate) || 0) + (Number(selectedBillBOQ.labour_rate) || 0)
+      : Number(selectedBillBOQ.rate) || 0)
+    : 0;
+
+  const projectPurchases = purchases.filter((p) => p.project_id === project.id || p.projectId === project.id);
+
+  // Project Material Cost Integration
+  const projectMaterials = materials.filter((m) => m.project_id === project.id);
+  const totalMaterialEstCost = projectMaterials.reduce((sum, m) => {
+    const qty = Number(m.quantity_required ?? m.quantity_ordered ?? 0);
+    const rate = Number(m.estimated_rate ?? 0);
+    return sum + qty * rate;
+  }, 0);
+  const totalMaterialActualCost = projectMaterials.reduce((sum, m) => {
+    const stock = materialService.calculateStock(m.id, materialTransactions, m.minimum_stock);
+    const txCost = materialTransactions
+      .filter((t) => t.material_id === m.id && t.transaction_type === 'in' && t.total_cost != null)
+      .reduce((s, t) => s + Number(t.total_cost || 0), 0);
+    if (txCost > 0) return sum + txCost;
+    const basisQty = Number(m.quantity_received || stock.total_in || m.quantity_ordered || 0);
+    const rate = Number(m.actual_rate ?? m.estimated_rate ?? 0);
+    return sum + basisQty * rate;
+  }, 0);
+
+  // Standardized Cash Flow Breakdown (Incoming, Outgoing, Net Cash Flow, plus Expected/Pending kept distinct)
   const totalContract = Number(profitability.contractValue || project.budget || 0);
-  const totalCollected = Number(profitability.revenueReceived || 0);
-  const totalOutstanding = Math.max(0, totalContract - totalCollected);
-  const totalExpenses = Number(profitability.actualCost || 0);
-  const marginPct = Number(profitability.grossMarginPercentage || 0);
+  const incomingCash = Number(profitability.revenueReceived || 0);
+  const expectedIncoming = Math.max(0, totalContract - incomingCash);
+
+  const outgoingPaid = projectExpenses.reduce((sum, exp) => {
+    if (!exp.paymentStatus || exp.paymentStatus === 'Paid') return sum + (Number(exp.amount) || 0);
+    if (exp.paymentStatus === 'Partially Paid') return sum + (Number(exp.paidAmount) || 0);
+    return sum;
+  }, 0);
+
+  const pendingOutgoing = projectExpenses.reduce((sum, exp) => {
+    if (exp.paymentStatus === 'Pending') return sum + (Number(exp.amount) || 0);
+    if (exp.paymentStatus === 'Partially Paid') {
+      return sum + Math.max(0, (Number(exp.amount) || 0) - (Number(exp.paidAmount) || 0));
+    }
+    return sum;
+  }, 0);
+
+  const totalCommittedExpenditure = outgoingPaid + pendingOutgoing;
+  const netCashFlow = incomingCash - outgoingPaid;
 
   const pendingObligationsCount = projectPayments.filter(p => {
     const bal = Math.max(0, Number(p.amount || 0) - Number(p.paid_amount || 0));
     return bal > 0;
   }).length;
+
+  const handleCreateBill = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBillError('');
+    setBillNotice('');
+    if (!selectedBillBOQ) {
+      setBillError('Select an approved BOQ line item.');
+      return;
+    }
+    const vendor = vendors.find((v) => v.id === billVendorId);
+    if (!vendor) {
+      setBillError('Select a contractor or vendor.');
+      return;
+    }
+    const qty = Number(billQty);
+    const rate = Number(billRate);
+    if (!billInvoiceNo.trim() || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(rate) || rate <= 0) {
+      setBillError('Enter invoice number, positive quantity, and positive rate.');
+      return;
+    }
+    setBillWorking(true);
+    try {
+      if (isDemoMode) {
+        const created: ContractorBill = {
+          id: `bill-${Date.now()}`,
+          organization_id: organization?.id || 'demo-org',
+          project_id: project.id,
+          project_name: project.name,
+          vendor_id: vendor.id,
+          vendor_name: vendor.name,
+          boq_item_id: selectedBillBOQ.id,
+          boq_item_name: selectedBillBOQ.item_name,
+          invoice_number: billInvoiceNo.trim(),
+          invoice_date: billInvoiceDate,
+          billed_quantity: qty,
+          billed_rate: rate,
+          amount: qty * rate,
+          status: 'draft',
+          created_at: new Date().toISOString(),
+          events: []
+        };
+        const raw = localStorage.getItem(BILL_STORAGE_KEY);
+        const all: ContractorBill[] = raw ? JSON.parse(raw) : [];
+        localStorage.setItem(BILL_STORAGE_KEY, JSON.stringify([created, ...all]));
+        setBills((prev) => [created, ...prev]);
+      } else if (organization?.id && profile?.id) {
+        const created = await contractorBillService.createBill({
+          organizationId: organization.id,
+          projectId: project.id,
+          vendorId: vendor.id,
+          boqItemId: selectedBillBOQ.id,
+          invoiceNumber: billInvoiceNo.trim(),
+          invoiceDate: billInvoiceDate,
+          billedQuantity: qty,
+          billedRate: rate,
+          createdBy: profile.id
+        });
+        setBills((prev) => [created, ...prev]);
+      }
+      setBillInvoiceNo('');
+      setBillNotice('Contractor bill draft saved.');
+    } catch (err: any) {
+      setBillError(err?.message || 'Could not create contractor bill.');
+    } finally {
+      setBillWorking(false);
+    }
+  };
+
+  const handleBillTransition = async (bill: ContractorBill, action: 'submit' | 'approve' | 'reject' | 'mark_paid') => {
+    setBillWorking(true);
+    setBillError('');
+    setBillNotice('');
+    const comment = billReviewNotes[bill.id] || '';
+    if (action === 'reject' && !comment.trim()) {
+      setBillWorking(false);
+      setBillError('Add a reason before rejecting a contractor bill.');
+      return;
+    }
+    try {
+      let updated: ContractorBill;
+      if (isDemoMode) {
+        const status: ContractorBillStatus =
+          action === 'submit' ? 'submitted'
+          : action === 'approve' ? 'approved'
+          : action === 'reject' ? 'rejected'
+          : 'paid';
+        updated = {
+          ...bill,
+          status,
+          decision_comment: action === 'reject' ? comment.trim() : bill.decision_comment,
+          events: [
+            ...bill.events,
+            {
+              id: `ev-${Date.now()}`,
+              action,
+              previous_status: bill.status,
+              new_status: status,
+              actor_name: profile?.full_name || 'Studio User',
+              comment: comment.trim() || undefined,
+              created_at: new Date().toISOString()
+            }
+          ]
+        };
+        const raw = localStorage.getItem(BILL_STORAGE_KEY);
+        const all: ContractorBill[] = raw ? JSON.parse(raw) : [];
+        localStorage.setItem(BILL_STORAGE_KEY, JSON.stringify(all.map((b) => (b.id === bill.id ? updated : b))));
+      } else {
+        updated = await contractorBillService.transition(bill, action, comment);
+      }
+      setBills((prev) => prev.map((b) => (b.id === bill.id ? updated : b)));
+      setBillNotice(`Contractor bill marked as ${updated.status.replace('_', ' ')}.`);
+    } catch (err: any) {
+      setBillError(err?.message || 'Failed to update contractor bill.');
+    } finally {
+      setBillWorking(false);
+    }
+  };
 
   const filteredExpenses = projectExpenses.filter(exp => {
     if (expenseCategoryFilter !== 'All' && exp.category !== expenseCategoryFilter) return false;
@@ -102,11 +326,11 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* ── 1. FINANCE EXECUTIVE KPI DASHBOARD ── */}
+      {/* ── 1. PROJECT CASH FLOW & BUDGET KPI DASHBOARD ── */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Contract Value</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Contract Budget</span>
             <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-xs">
               ₹
             </span>
@@ -114,59 +338,67 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
           <div className="text-xl font-extrabold font-display text-slate-900 mt-2 tabular-nums">
             {formatINR(totalContract)}
           </div>
-          <span className="text-[11px] text-slate-400 block mt-1">Agreed project value</span>
+          <span className="text-[11px] text-slate-400 block mt-1">
+            Expected Incoming: {formatINR(expectedIncoming)}
+          </span>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Collected</span>
-            <span className="text-[10px] font-black bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded">
-              {totalContract > 0 ? `${((totalCollected / totalContract) * 100).toFixed(0)}%` : '0%'}
+            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Incoming</span>
+            <span className="w-6 h-6 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              <ArrowDownLeft className="w-3.5 h-3.5" />
             </span>
           </div>
           <div className="text-xl font-extrabold font-display text-emerald-600 mt-2 tabular-nums">
-            {formatINR(totalCollected)}
+            {formatINR(incomingCash)}
           </div>
-          <span className="text-[11px] text-slate-400 block mt-1">Total receipts cleared</span>
+          <span className="text-[11px] text-slate-400 block mt-1">
+            {totalContract > 0 ? `${((incomingCash / totalContract) * 100).toFixed(0)}% received` : 'Money received'}
+          </span>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-amber-700">Balance Due</span>
-            <span className="w-6 h-6 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
-              <Clock className="w-3.5 h-3.5" />
+            <span className="text-[11px] font-bold uppercase tracking-wider text-rose-700">Outgoing</span>
+            <span className="w-6 h-6 rounded-lg bg-rose-50 text-rose-700 flex items-center justify-center">
+              <ArrowUpRight className="w-3.5 h-3.5" />
             </span>
           </div>
-          <div className="text-xl font-extrabold font-display text-amber-600 mt-2 tabular-nums">
-            {formatINR(totalOutstanding)}
+          <div className="text-xl font-extrabold font-display text-rose-600 mt-2 tabular-nums">
+            {formatINR(outgoingPaid)}
           </div>
-          <span className="text-[11px] text-slate-400 block mt-1">Pending from client</span>
+          <span className="text-[11px] text-slate-400 block mt-1">
+            Pending bills: {formatINR(pendingOutgoing)}
+          </span>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Site Spend</span>
-            <span className="w-6 h-6 rounded-lg bg-slate-100 text-slate-700 flex items-center justify-center">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Material Cost</span>
+            <span className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center">
               <Receipt className="w-3.5 h-3.5" />
             </span>
           </div>
-          <div className="text-xl font-extrabold font-display text-slate-800 mt-2 tabular-nums">
-            {formatINR(totalExpenses)}
+          <div className="text-xl font-extrabold font-display text-slate-900 mt-2 tabular-nums">
+            {formatINR(totalMaterialActualCost)}
           </div>
-          <span className="text-[11px] text-slate-400 block mt-1">Total recorded costs</span>
+          <span className="text-[11px] text-slate-400 block mt-1">
+            Est: {formatINR(totalMaterialEstCost)}
+          </span>
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200/90 p-4 shadow-xs col-span-2 lg:col-span-1">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-brand-700">Gross Margin</span>
-            <span className={`text-[10px] font-black px-1.5 py-0.5 rounded ${marginPct >= 20 ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
-              {marginPct.toFixed(0)}%
+            <span className="text-[11px] font-bold uppercase tracking-wider text-brand-700">Net Cash Flow</span>
+            <span className={`text-[10px] font-black px-1.5 py-0.5 rounded ${netCashFlow >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+              {netCashFlow >= 0 ? 'Surplus' : 'Deficit'}
             </span>
           </div>
-          <div className={`text-xl font-extrabold font-display mt-2 tabular-nums ${marginPct >= 0 ? 'text-brand-700' : 'text-rose-600'}`}>
-            {formatINR(totalCollected - totalExpenses)}
+          <div className={`text-xl font-extrabold font-display mt-2 tabular-nums ${netCashFlow >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+            {formatINR(netCashFlow)}
           </div>
-          <span className="text-[11px] text-slate-400 block mt-1">Net realized cash</span>
+          <span className="text-[11px] text-slate-400 block mt-1">Incoming minus Outgoing</span>
         </div>
       </div>
 
@@ -183,7 +415,7 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
             }`}
           >
             <Calendar className="w-3.5 h-3.5 text-brand-600" />
-            <span>Staged Payments &amp; Milestones</span>
+            <span>Payment Stages</span>
             {pendingObligationsCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full text-[10px] font-black bg-amber-400 text-amber-950">
                 {pendingObligationsCount}
@@ -217,10 +449,28 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
             }`}
           >
             <Receipt className="w-3.5 h-3.5 text-amber-600" />
-            <span>Site Expenses &amp; Bills</span>
+            <span>Site Expenses</span>
             <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
               {projectExpenses.length}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSubTabChange('bills')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+              activeSubTab === 'bills'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ClipboardCheck className="w-3.5 h-3.5 text-[#1D4ED8]" />
+            <span>Contractor Bills &amp; Orders</span>
+            {(bills.length + projectPurchases.length) > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
+                {bills.length + projectPurchases.length}
+              </span>
+            )}
           </button>
 
           <button
@@ -598,35 +848,321 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
         </div>
       )}
 
+      {/* ── 5.5 SUB-VIEW: CONTRACTOR BILLS & HISTORICAL PROCUREMENT ORDERS ── */}
+      {activeSubTab === 'bills' && (
+        <div className="space-y-6">
+          {(billError || billNotice) && (
+            <p className={`rounded-xl border px-4 py-3 text-xs font-semibold ${
+              billError ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+            }`}>
+              {billError || billNotice}
+            </p>
+          )}
+
+          <div className="grid gap-5 xl:grid-cols-[minmax(280px,0.85fr)_minmax(0,1.4fr)]">
+            <section className="h-fit rounded-2xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 space-y-3">
+              <div className="flex items-center gap-2">
+                <ClipboardCheck className="w-4 h-4 text-[#1D4ED8]" />
+                <h3 className="text-sm font-bold text-slate-900">Record Contractor Bill</h3>
+              </div>
+              <form onSubmit={handleCreateBill} className="space-y-3">
+                <label className="block text-xs font-bold text-slate-700">
+                  Contractor / Vendor
+                  <select
+                    required
+                    value={billVendorId}
+                    onChange={(e) => setBillVendorId(e.target.value)}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="">Select vendor</option>
+                    {vendors.map((v) => (
+                      <option key={v.id} value={v.id}>{v.name}</option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="block text-xs font-bold text-slate-700">
+                  Approved BOQ Line Item
+                  <select
+                    required
+                    value={billBoqId}
+                    onChange={(e) => {
+                      setBillBoqId(e.target.value);
+                      const chosen = approvedProjectBOQ.find((b) => b.id === e.target.value);
+                      if (chosen) {
+                        const rate = chosen.material_rate !== undefined || chosen.labour_rate !== undefined
+                          ? (Number(chosen.material_rate) || 0) + (Number(chosen.labour_rate) || 0)
+                          : Number(chosen.rate) || 0;
+                        setBillRate(String(rate));
+                      }
+                    }}
+                    className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold"
+                  >
+                    <option value="">Select approved BOQ item</option>
+                    {approvedProjectBOQ.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.item_name} ({item.quantity} {item.unit})
+                      </option>
+                    ))}
+                  </select>
+                  {selectedBillBOQ && (
+                    <span className="mt-1 block text-[11px] text-slate-500 font-normal">
+                      BOQ Baseline: {formatINR(billBaselineRate)}/{selectedBillBOQ.unit || 'u'} (Max +10% tolerance)
+                    </span>
+                  )}
+                </label>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="text-xs font-bold text-slate-700">
+                    Invoice #
+                    <input
+                      required
+                      value={billInvoiceNo}
+                      onChange={(e) => setBillInvoiceNo(e.target.value)}
+                      placeholder="INV-204"
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                    />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    Invoice Date
+                    <input
+                      required
+                      type="date"
+                      value={billInvoiceDate}
+                      onChange={(e) => setBillInvoiceDate(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                    />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    Billed Qty
+                    <input
+                      required
+                      type="number"
+                      min="0.01"
+                      step="any"
+                      value={billQty}
+                      onChange={(e) => setBillQty(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                    />
+                  </label>
+                  <label className="text-xs font-bold text-slate-700">
+                    Rate (₹)
+                    <input
+                      required
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={billRate}
+                      onChange={(e) => setBillRate(e.target.value)}
+                      className="mt-1 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2.5 text-xs border border-slate-200">
+                  <span className="font-semibold text-slate-600">Total Bill Amount</span>
+                  <strong className="text-slate-900">{formatINR((Number(billQty) || 0) * (Number(billRate) || 0))}</strong>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={billWorking || !approvedProjectBOQ.length || !vendors.length}
+                  className="w-full py-2.5 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  Save Contractor Bill Draft
+                </button>
+                {approvedProjectBOQ.length === 0 && (
+                  <p className="text-[11px] text-amber-700">Approve project BOQ items under Plans → BOQ before submitting contractor bills.</p>
+                )}
+              </form>
+            </section>
+
+            <section className="rounded-2xl border border-slate-200 bg-white shadow-xs overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                <h3 className="text-sm font-bold text-slate-900">Contractor Invoice Register</h3>
+                <span className="text-xs text-slate-500">{bills.length} bill{bills.length === 1 ? '' : 's'}</span>
+              </div>
+              {billsLoading ? (
+                <p className="p-6 text-xs text-slate-500">Loading contractor bills...</p>
+              ) : bills.length === 0 ? (
+                <p className="p-6 text-xs text-slate-500">No contractor bills logged for this project yet.</p>
+              ) : (
+                <ul className="divide-y divide-slate-100">
+                  {bills.map((bill) => (
+                    <li key={bill.id} className="p-4 space-y-2.5">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="text-xs font-bold text-slate-900">
+                            {bill.invoice_number} · {formatINR(bill.amount)}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            {bill.vendor_name} · {bill.invoice_date} · {bill.billed_quantity} × {formatINR(bill.billed_rate)} ({bill.boq_item_name})
+                          </div>
+                        </div>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                          bill.status === 'approved' || bill.status === 'paid'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : bill.status === 'rejected'
+                            ? 'bg-rose-100 text-rose-800'
+                            : bill.status === 'submitted'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-slate-100 text-slate-700'
+                        }`}>
+                          {bill.status.replace('_', ' ')}
+                        </span>
+                      </div>
+                      {bill.decision_comment && (
+                        <p className="rounded-lg bg-rose-50 px-3 py-1.5 text-[11px] text-rose-800">{bill.decision_comment}</p>
+                      )}
+                      {bill.status === 'draft' && (
+                        <button
+                          type="button"
+                          onClick={() => handleBillTransition(bill, 'submit')}
+                          disabled={billWorking}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D4ED8] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          Submit &amp; Validate
+                        </button>
+                      )}
+                      {bill.status === 'submitted' && isBillReviewer && (
+                        <div className="space-y-2">
+                          <input
+                            type="text"
+                            value={billReviewNotes[bill.id] || ''}
+                            onChange={(e) => setBillReviewNotes((prev) => ({ ...prev, [bill.id]: e.target.value }))}
+                            placeholder="Review remark (required if rejecting)"
+                            className="w-full rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
+                          />
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleBillTransition(bill, 'approve')}
+                              disabled={billWorking}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleBillTransition(bill, 'reject')}
+                              disabled={billWorking}
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {bill.status === 'approved' && canMarkBillPaid && (
+                        <button
+                          type="button"
+                          onClick={() => handleBillTransition(bill, 'mark_paid')}
+                          disabled={billWorking}
+                          className="px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          Mark Paid
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+
+          {/* Preserved Historical Procurement Orders Register for this Project */}
+          {projectPurchases.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+              <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <ShoppingBag className="w-4 h-4 text-slate-600" />
+                  <h3 className="text-sm font-bold text-slate-900">Historical Purchase Orders ({projectPurchases.length})</h3>
+                </div>
+                <span className="text-[11px] text-slate-500">Preserved project procurement ledger</span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-black uppercase tracking-wider text-slate-500">
+                      <th className="py-2.5 px-4">PO Number</th>
+                      <th className="py-2.5 px-4">Vendor</th>
+                      <th className="py-2.5 px-4">Order Date</th>
+                      <th className="py-2.5 px-4 text-center">Delivery Status</th>
+                      <th className="py-2.5 px-4 text-center">Payment Status</th>
+                      <th className="py-2.5 px-4 text-right">Order Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {projectPurchases.map((po) => (
+                      <tr key={po.id} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-mono font-bold text-slate-900">{po.po_number}</td>
+                        <td className="py-3 px-4 font-medium text-slate-700">{po.vendorName || po.vendor?.name || '—'}</td>
+                        <td className="py-3 px-4 text-slate-500">{formatDate(po.order_date)}</td>
+                        <td className="py-3 px-4 text-center">
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">
+                            {po.status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            String(po.payment_status).toLowerCase() === 'paid'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}>
+                            {po.payment_status}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-extrabold text-slate-900 tabular-nums">
+                          {formatINR(po.total_amount)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ── 6. SUB-VIEW: BUDGET VS ACTUAL ANALYSIS ── */}
       {activeSubTab === 'budget' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="premium-card p-5">
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-                Spend vs. Contract Budget
+                Budget vs. Actual Expenditure
               </h4>
               <div className="space-y-3">
                 <div>
                   <div className="flex justify-between text-xs mb-1">
-                    <span className="font-semibold text-slate-700">Contract Utilization</span>
+                    <span className="font-semibold text-slate-700">Budget Utilization (Committed Spend)</span>
                     <span className="font-bold text-slate-900">
-                      {totalContract > 0 ? `${((totalExpenses / totalContract) * 100).toFixed(1)}%` : '0%'}
+                      {totalContract > 0 ? `${((totalCommittedExpenditure / totalContract) * 100).toFixed(1)}%` : '0%'}
                     </span>
                   </div>
                   <ProgressBar
-                    value={totalContract > 0 ? (totalExpenses / totalContract) * 100 : 0}
+                    value={totalContract > 0 ? (totalCommittedExpenditure / totalContract) * 100 : 0}
                     height="md"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3 pt-2 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 text-xs">
                   <div>
-                    <span className="text-slate-400 block text-[10px] font-bold uppercase">Agreed Budget</span>
+                    <span className="text-slate-400 block text-[10px] font-bold uppercase">Approved Budget</span>
                     <span className="font-bold text-slate-900">{formatINR(totalContract)}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[10px] font-bold uppercase">Actual Spent</span>
-                    <span className="font-bold text-brand-600">{formatINR(totalExpenses)}</span>
+                    <span className="text-slate-400 block text-[10px] font-bold uppercase">Outgoing (Paid)</span>
+                    <span className="font-bold text-rose-600">{formatINR(outgoingPaid)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] font-bold uppercase">Est. Materials</span>
+                    <span className="font-bold text-slate-800">{formatINR(totalMaterialEstCost)}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] font-bold uppercase">Actual Materials</span>
+                    <span className="font-bold text-indigo-700">{formatINR(totalMaterialActualCost)}</span>
                   </div>
                 </div>
               </div>
@@ -634,22 +1170,26 @@ export const ProjectFinanceSection: React.FC<ProjectFinanceSectionProps> = ({
 
             <div className="premium-card p-5">
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-                Cash Flow Health
+                Cash Flow Summary
               </h4>
               <div className="space-y-2 text-xs">
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
-                  <span className="text-slate-600 font-medium">Total Client Receipts:</span>
-                  <strong className="text-emerald-600 font-bold">{formatINR(totalCollected)}</strong>
+                  <span className="text-slate-600 font-medium">Incoming (Money Received):</span>
+                  <strong className="text-emerald-600 font-bold tabular-nums">{formatINR(incomingCash)}</strong>
                 </div>
                 <div className="flex justify-between py-1.5 border-b border-slate-100">
-                  <span className="text-slate-600 font-medium">Total Site Outflows:</span>
-                  <strong className="text-slate-800 font-bold">{formatINR(totalExpenses)}</strong>
+                  <span className="text-slate-600 font-medium">Outgoing (Money Paid):</span>
+                  <strong className="text-rose-600 font-bold tabular-nums">{formatINR(outgoingPaid)}</strong>
                 </div>
-                <div className="flex justify-between py-1.5">
-                  <span className="text-slate-900 font-bold">Realized Site Cash Surplus:</span>
-                  <strong className={`font-black text-sm ${totalCollected >= totalExpenses ? 'text-emerald-700' : 'text-rose-600'}`}>
-                    {formatINR(totalCollected - totalExpenses)}
+                <div className="flex justify-between py-1.5 border-b border-slate-100">
+                  <span className="text-slate-900 font-bold">Net Cash Flow (Incoming − Outgoing):</span>
+                  <strong className={`font-black text-sm tabular-nums ${netCashFlow >= 0 ? 'text-emerald-700' : 'text-rose-600'}`}>
+                    {formatINR(netCashFlow)}
                   </strong>
+                </div>
+                <div className="flex justify-between pt-1 text-[11px] text-slate-500">
+                  <span>Expected Incoming: <strong>{formatINR(expectedIncoming)}</strong></span>
+                  <span>Pending Outgoing: <strong>{formatINR(pendingOutgoing)}</strong></span>
                 </div>
               </div>
             </div>

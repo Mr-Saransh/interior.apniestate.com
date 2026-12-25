@@ -49,13 +49,15 @@ export interface PlanDefinition {
   userLimit?: number | null;
 }
 
+export const SETUP_COST_INR = 11999;
+
 export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
   basic: {
     id: 'basic',
-    name: 'Basic',
-    priceINR: 3000,
+    name: 'Standard',
+    priceINR: 2999,
     period: '/ month',
-    description: 'Essential toolkit for small interior studios and individual contractors.',
+    description: 'Essential toolkit for boutique interior studios with up to 2 projects and 2 team licenses.',
     features: [
       'leads',
       'clients',
@@ -69,6 +71,7 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
       'milestones',
       'dpr',
       'photos',
+      'approval_workflows',
       'company_settings'
     ],
     projectLimit: 2,
@@ -77,9 +80,9 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
   professional: {
     id: 'professional',
     name: 'Professional',
-    priceINR: 6000,
+    priceINR: 5999,
     period: '/ month',
-    description: 'Comprehensive operational suite with procurement, payments, and team roles.',
+    description: 'Comprehensive operational suite for growing studios with up to 5 projects and 3 team licenses.',
     features: [
       'leads',
       'clients',
@@ -94,10 +97,10 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
       'dpr',
       'photos',
       'vendors',
-      'purchases',
       'client_payments',
       'profitability',
       'custom_roles',
+      'approval_workflows',
       'data_export',
       'company_settings'
     ],
@@ -106,10 +109,10 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
   },
   enterprise: {
     id: 'enterprise',
-    name: 'Prime / Enterprise',
-    priceINR: 10000,
+    name: 'Prime',
+    priceINR: 8999,
     period: '/ month',
-    description: 'Multi-branch operations, approval governance, and executive analytics.',
+    description: 'Unlimited projects, 5 team licenses, multi-branch operations, and executive analytics.',
     features: [
       'leads',
       'clients',
@@ -124,7 +127,6 @@ export const COMMERCIAL_PLANS: Record<CommercialPlan, PlanDefinition> = {
       'dpr',
       'photos',
       'vendors',
-      'purchases',
       'client_payments',
       'profitability',
       'custom_roles',

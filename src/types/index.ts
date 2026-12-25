@@ -396,6 +396,7 @@ export interface Expense {
   date: string;
   amount: number;
   paymentStatus: PaymentStatus;
+  approval_status?: 'pending' | 'approved' | 'rejected';
   receiptUrl?: string;
   notes?: string;
   paidAmount?: number;
@@ -419,8 +420,11 @@ export interface Material {
   quantity_ordered: number;
   quantity_received?: number;
   estimated_rate?: number;
+  actual_rate?: number;
+  total_cost?: number;
   supplier?: string;
-  delivery_status?: 'Pending' | 'Partially Received' | 'Received';
+  delivery_status?: 'Required' | 'Ordered' | 'Pending' | 'Partially Received' | 'Received';
+  approval_status?: 'pending' | 'approved' | 'rejected';
   minimum_stock: number;
   notes?: string;
   created_at?: string;
@@ -450,6 +454,8 @@ export interface MaterialTransaction {
   room_id?: string;
   transaction_type: MaterialTransactionType;
   quantity: number;
+  unit_price?: number;
+  total_cost?: number;
   transaction_date: string;
   notes?: string;
   created_at?: string;
@@ -611,6 +617,8 @@ export interface Task {
   description?: string;
   assigned_to?: string;
   assigned_staff_name?: string;
+  scheduled_date?: string;
+  scheduledDate?: string;
   due_date?: string;
   dueDate?: string;
   priority: TaskPriority;
@@ -854,11 +862,20 @@ export interface Branch {
 // ==============================================================================
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'cancelled';
-export type ApprovalEntityType = 'purchase_order' | 'expense' | 'other';
+export type ApprovalEntityType =
+  | 'material_request'
+  | 'expense'
+  | 'purchase_request'
+  | 'purchase_order'
+  | 'quotation'
+  | 'payment_request'
+  | 'other';
 
 export interface ApprovalRequest {
   id: string;
   organization_id: string;
+  project_id?: string;
+  projectName?: string;
   entity_type: ApprovalEntityType;
   entity_id: string;
   requested_by: string;

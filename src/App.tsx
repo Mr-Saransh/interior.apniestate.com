@@ -25,7 +25,6 @@ import { BudgetPage } from './pages/BudgetPage';
 import { DocumentsPage } from './pages/DocumentsPage';
 import { VendorsPage } from './pages/VendorsPage';
 import { PaymentsPage } from './pages/PaymentsPage';
-import { PurchasesPage } from './pages/PurchasesPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { CalendarPage } from './pages/CalendarPage';
 import { WorkspacePage } from './pages/WorkspacePage';
@@ -38,7 +37,6 @@ import { DataExportPage } from './pages/DataExportPage';
 import { QuotationsPage, SharedQuotationPage } from './pages/QuotationsPage';
 import { ChangeRequestsPage, SharedChangeRequestPage } from './pages/ChangeRequestsPage';
 import { ClientPortalPage, SharedClientPortalPage } from './pages/ClientPortalPage';
-import { SiteControlsPage } from './pages/SiteControlsPage';
 import { NewProjectModal } from './components/modals/NewProjectModal';
 import { AddExpenseModal } from './components/modals/AddExpenseModal';
 import { PricingModal } from './components/modals/PricingModal';
@@ -69,12 +67,24 @@ const MainContent: React.FC = () => {
     isAuthenticated, 
     currentUser, 
     isTrialExpired, 
+    signIn,
     signOut, 
     refreshProfile 
   } = useAuth();
 
   const [unauthView, setUnauthView] = useState<'landing' | 'auth'>('landing');
   const [activeScreenOverride, setActiveScreenOverride] = useState<'subscription' | null>(null);
+  const [demoAuthError, setDemoAuthError] = useState<string | null>(null);
+
+  const handleDirectDemoLogin = async () => {
+    setDemoAuthError(null);
+    try {
+      await signIn('apni@gmail.com', 'admin123');
+    } catch (err: any) {
+      setDemoAuthError(err?.message || 'Unable to launch demo session. Please sign in manually.');
+      setUnauthView('auth');
+    }
+  };
 
   // Check URL routes & tokens
   const urlPath = window.location.pathname;
@@ -124,10 +134,17 @@ const MainContent: React.FC = () => {
   if (!isAuthenticated || !currentUser) {
     if (unauthView === 'landing') {
       return (
-        <LandingPage 
-          onStartTrial={() => setUnauthView('auth')}
-          onExploreDemo={() => setUnauthView('auth')}
-        />
+        <>
+          {demoAuthError && (
+            <div className="bg-rose-600 text-white text-xs font-semibold px-4 py-2 text-center">
+              {demoAuthError}
+            </div>
+          )}
+          <LandingPage 
+            onStartTrial={() => setUnauthView('auth')}
+            onExploreDemo={handleDirectDemoLogin}
+          />
+        </>
       );
     }
     return (
@@ -210,8 +227,6 @@ const MainContent: React.FC = () => {
         return <QuotationsPage />;
       case 'change-requests':
         return <ChangeRequestsPage />;
-      case 'site-controls':
-        return <SiteControlsPage />;
       case 'client-portal':
         return <ClientPortalPage />;
       case 'tasks':
@@ -222,8 +237,6 @@ const MainContent: React.FC = () => {
         return <VendorsPage />;
       case 'payments':
         return <PaymentsPage />;
-      case 'purchases':
-        return <PurchasesPage />;
       case 'reports':
         return <ReportsPage />;
       case 'team':

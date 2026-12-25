@@ -21,7 +21,6 @@ import {
   X,
   UserCheck,
   Building2,
-  ShoppingBag,
   BarChart3,
   TrendingUp,
   Building,
@@ -29,7 +28,6 @@ import {
   Shield,
   FileSpreadsheet,
   FileCheck2,
-  Layers,
   Briefcase,
   CalendarDays,
   PanelLeftClose,
@@ -64,8 +62,7 @@ export const Sidebar: React.FC = () => {
     tasks,
     documents,
     teamMembers,
-    vendors,
-    purchases
+    vendors
   } = useApp();
 
   const { user, profile, organization, currentUser, daysRemaining, trialStatus, signOut } = useAuth();
@@ -104,18 +101,17 @@ export const Sidebar: React.FC = () => {
 
   const activeLeadsCount = leads.filter(l => l.status !== 'Won' && l.status !== 'Lost').length;
   const pendingTasksCount = tasks.filter(t => t.status !== 'Completed').length;
-  const activeOrdersCount = purchases.filter(p => p.status === 'Ordered' || p.status === 'Partially Received').length;
 
   const hasEnterpriseAccess = canUseFeature(organization, 'multi_branch');
   const hasExportAccess = canUseFeature(organization, 'data_export');
 
-  // 1. Primary ERP Mode Navigation
+  // 1. Primary ERP Mode Navigation (Core Operations)
   const erpNavItems: SidebarNavItem[] = [
     { id: 'overview', label: 'Overview', icon: LayoutDashboard },
     { id: 'projects', label: 'Projects', icon: FolderKanban, badge: stats.activeProjectsCount },
     { id: 'expenses', label: 'Expenses', icon: Receipt },
-    { id: 'purchases', label: 'Orders', icon: ShoppingBag, badge: activeOrdersCount > 0 ? activeOrdersCount : undefined },
     { id: 'calendar', label: 'Schedule & Tasks', icon: CalendarDays },
+    { id: 'approvals', label: 'Approvals', icon: ShieldCheck },
   ];
 
   // 2. Primary CRM Mode Navigation
@@ -131,7 +127,6 @@ export const Sidebar: React.FC = () => {
   // 3. Secondary Tools & Studio Management
   const secondaryNavItems: SidebarNavItem[] = workspaceMode === 'erp'
     ? [
-        { id: 'site-controls', label: 'Site Bills', icon: Layers },
         { id: 'vendors', label: 'Vendors', icon: Building2, badge: vendors.length > 0 ? vendors.length : undefined },
         { id: 'budget', label: 'Budget', icon: PieChart },
       ]
@@ -149,7 +144,6 @@ export const Sidebar: React.FC = () => {
     ...(hasEnterpriseAccess ? [
       { id: 'management' as NavigationPage, label: 'Analytics HQ', icon: TrendingUp },
       { id: 'branches' as NavigationPage, label: 'Branches', icon: Building },
-      { id: 'approvals' as NavigationPage, label: 'Approvals', icon: ShieldCheck },
       { id: 'roles' as NavigationPage, label: 'Permissions', icon: Shield }
     ] : [])
   ];

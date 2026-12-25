@@ -20,6 +20,7 @@ import {
   Building2
 } from 'lucide-react';
 import { formatDate } from '../utils/formatters';
+import { TaskModal } from '../components/modals/TaskModal';
 
 type UnifiedCalendarItem =
   | {
@@ -70,7 +71,9 @@ export const CalendarPage: React.FC = () => {
 
   const [activeFilter, setActiveFilter] = useState<'all' | 'tasks' | 'visits' | 'deliveries'>('all');
   const [isAddOpen, setIsAddOpen] = useState(false);
-  const [addMode, setAddMode] = useState<'task' | 'event'>('task');
+  const [addMode, setAddMode] = useState<'task' | 'event'>('event');
+  const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
+  const [taskModalDefaultDate, setTaskModalDefaultDate] = useState<string | undefined>(undefined);
 
   // Selected date filter (null = all upcoming in view)
   const [selectedDayIso, setSelectedDayIso] = useState<string | null>(null);
@@ -93,9 +96,9 @@ export const CalendarPage: React.FC = () => {
   const allItems: UnifiedCalendarItem[] = useMemo(() => {
     const list: UnifiedCalendarItem[] = [];
 
-    // 1. Tasks
+    // 1. Tasks (prefer scheduled_date when present, fallback to due_date)
     tasks.forEach((t) => {
-      const d = t.due_date || t.dueDate;
+      const d = t.scheduled_date || t.scheduledDate || t.due_date || t.dueDate;
       if (d) {
         list.push({
           id: `task-${t.id}`,
@@ -253,18 +256,34 @@ export const CalendarPage: React.FC = () => {
           </span>
         </div>
 
-        <button
-          onClick={() => {
-            if (!isAddOpen && selectedDayIso) {
-              setItemDate(selectedDayIso);
-            }
-            setIsAddOpen(!isAddOpen);
-          }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold transition-colors self-start sm:self-auto cursor-pointer"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Task / Event</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setTaskModalDefaultDate(selectedDayIso || new Date().toISOString().split('T')[0]);
+              setIsTaskModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D4ED8] hover:bg-[#1E40AF] text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create Task</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (!isAddOpen && selectedDayIso) {
+                setItemDate(selectedDayIso);
+              }
+              setAddMode('event');
+              setIsAddOpen(!isAddOpen);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-50 text-[#111827] border border-[#E5E7EB] text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <CalendarDays className="w-4 h-4 text-[#1D4ED8]" />
+            <span>Site Event</span>
+          </button>
+        </div>
       </div>
 
       {/* Add Task / Event Drawer */}
@@ -469,9 +488,12 @@ export const CalendarPage: React.FC = () => {
                 <button
                   type="button"
                   key={d}
+                  title={`Click to filter & create task for ${dayStr}`}
                   onClick={() => {
-                    setSelectedDayIso(isSelected ? null : dayStr);
+                    setSelectedDayIso(dayStr);
                     setItemDate(dayStr);
+                    setTaskModalDefaultDate(dayStr);
+                    setIsTaskModalOpen(true);
                   }}
                   className={`p-1.5 min-h-[46px] sm:min-h-[52px] rounded-xl border flex flex-col items-center justify-between transition-colors cursor-pointer ${
                     isSelected
@@ -607,8 +629,9 @@ export const CalendarPage: React.FC = () => {
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-2 text-[11px] text-[#64748B] mt-0.5">
+                        <div className="flex items-center gap-2 text-[11px] text-[#64748B] mt-0.5 flex-wrap">
                           {item.projectName && <span>{item.projectName}</span>}
+                          {item.task.assigned_staff_name && <span>• {item.task.assigned_staff_name}</span>}
                           <span>•</span>
                           <span>{formatDate(item.date)}</span>
                         </div>
@@ -690,6 +713,13 @@ export const CalendarPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Focused Task Creation Modal Triggered When Selecting a Calendar Date */}
+      <TaskModal
+        isOpen={isTaskModalOpen}
+        onClose={() => setIsTaskModalOpen(false)}
+        defaultDate={taskModalDefaultDate}
+      />
     </div>
   );
 };
